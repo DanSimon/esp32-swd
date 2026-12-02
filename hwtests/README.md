@@ -103,8 +103,7 @@ pattern with a different value in each word, built in Python).
 - `uv run mypy`, from this directory, type-checks the suite. Ruff runs from the repo root,
   with the rest of the Python (see [CONTRIBUTING.md](../CONTRIBUTING.md#checks)).
 - pre-commit runs both on each commit that touches `hwtests/`. Its mypy hook syncs this
-  project first, so without access to the dependencies above, commit a change here with
-  `SKIP=mypy-hwtests git commit …` and leave the type check to whoever can run it.
+  project first, fetching pytest-hwi and probectl from GitHub.
 
 ## Layout
 
