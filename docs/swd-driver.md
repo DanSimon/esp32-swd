@@ -1,0 +1,95 @@
+<!-- How the SWD driver clocks SWD through SPI2: the SPI mode, the two-burst transfer
+framing and its measured bit counts, and SWD multidrop. -->
+
+# SWD driver
+
+How `lib/src/dap/swd.rs` clocks SWD through the ESP32-S3's SPI2 peripheral, the burst
+framing it depends on, and notes on SWD multidrop. Read this before changing anything in
+the driver: several of its choices look arbitrary and aren't.
+
+## Wiring and pads
+
+- SWD framing is shifted through SPI2: SCK on the port's `swclk`, MOSI on `swdio`
+  (through a 100 Ω series resistor to the target's SWDIO) and MISO on `swdio_sense`, which
+  reads SWDIO directly. MOSI and MISO both connect to the target's single SWDIO pin, or
+  one pad does both.
+- The MOSI pad is **open-drain** (PAD_DRIVER in `GPIO_PINn_REG`), so a `1` is high-Z and
+  the target can pull SWDIO low. It is never switched to push-pull, `DAP_SWJ_Sequence` and
+  the JTAG-to-SWD switch included. A `1` therefore depends entirely on the target's pull-up,
+  and that RC against cable capacitance can exceed a bit period: a 13 kΩ pull-up (nRF52840)
+  makes it at 2 MHz; a 50–80 kΩ one (RP2040) needs microseconds and may not. Such a target
+  needs a lower `SWD_DEFAULT_FREQ_HZ` or an external pull-up on SWDIO.
+- The SWD clock is fixed at build time: `SWD_DEFAULT_FREQ_HZ` = 2 MHz in
+  `lib/src/config.rs`. `DAP_SWJ_Clock` is accepted for protocol compatibility but doesn't
+  change it.
+
+## Transfers
+
+- SPI runs in **mode 0**. SWD sets up data on the falling edge and samples on the rising
+  edge, which is exactly CPHA=0. Mode 1 (CPHA=1) launches MOSI *on* the leading edge, so
+  the first and last bit of every burst are lost.
+- Each transfer is **two** SPI bursts, because the data phase depends on the ACK: first
+  `request + turnaround + ACK`, then, only if the ACK is OK, `Data(32) + Parity(1)` (plus
+  the turnaround, which precedes the data on a write and follows it on a read).
+- Clocking the data phase after a WAIT or FAULT is a protocol error (ARM IHI0031 B4.2):
+  the target ends the transaction at the ACK and starts hunting for the next start bit, so
+  the 33 released (high) cycles of a read data phase read as a start bit plus a malformed
+  request, and the target stops answering until the next line reset. WAIT is the normal
+  answer from a busy AP (flash programming) and FAULT follows any sticky error, so this
+  matters during exactly the operations that matter most.
+- Trailing idle cycles are driven **low** for the same reason: a released (high) line with
+  the clock running is indistinguishable from a start bit.
+- `xfer_bits()` drives SPI2 directly (MS_DLEN and the W0..W15 CPU buffer) to clock an
+  exact, non-byte-aligned bit count. It backs both transfer phases and the line-reset,
+  JTAG-to-SWD and `DAP_SWJ_Sequence` paths.
+- `drive_sequence()` services `DAP_SWJ_Sequence`; `capture_sequence()` services
+  `DAP_SWD_Sequence`.
+- `DAP_SWD_Configure` sets the turnaround period (1–4 cycles) and the data-phase bit,
+  which forces a dummy data phase even on WAIT or FAULT. Defaults: 1-cycle turnaround,
+  data phase off.
+- `SwdDriver` is wrapped by `Adiv5` (`dap/adiv5.rs`), which adds typed DP register access.
+  There is no AP or memory layer: the host issues those as raw `DAP_Transfer` packets.
+
+## Burst framing: the ±1 turnarounds
+
+Both burst lengths below are measured on a live DP, not derived. **The MISO capture lags
+one cycle**: a burst's last sample is taken from the line *after* its final edge, so every
+captured bit sits one index below the cycle that produced it. The target itself uses
+nominal SWD framing; this is a property of the probe, so it applies to every target.
+
+| Phase | Length | Why |
+|-------|--------|-----|
+| A (request/ACK) | `8 + (turnaround-1) + 3` | Stop one edge **short**, so phase B's captures line up: the ACK reads at index 8 and read data at index 0. One cycle longer eats the read's first data bit |
+| B (write data) | `(turnaround+1) + 32 + 1` | Put data one edge **late**. Transmit has no capture lag, so the target wants data at the nominal offset, and phase A didn't clock the edge that would get there |
+
+Both were pinned by sweeping: the ACK position for phase A, and the pre-data gap for phase
+B (write a distinct pattern per candidate gap, read it back). At `turnaround = 1`, gap 2
+reads back exactly; gap 1 reads back `data >> 1`.
+
+A short write gap is **self-sustaining**, so its symptom doesn't point at its cause. The
+target latches `data >> n`. For the `0x50000000` CTRL/STAT power-up write, the shifted
+value misses both `*PWRUPREQ` bits, so the DP stays unpowered and every AP register reads
+`0x00000000` (including `IDR`). The parity mismatch then sets WDATAERR, and the `0x1E`
+ABORT that would clear it arrives as `0x07`, with `WDERRCLR` (bit 3) shifted out, so the
+flag can never be cleared and the DP FAULTs every later write.
+
+`abandon()` and the bad-ACK backoff in `read()`/`write()` still use the plain `turnaround`
+for their released runs. They haven't been re-derived against the measured framing, but
+they are recovery paths that end in driven-low idle cycles, so an extra released cycle is
+harmless.
+
+## SWD multidrop
+
+The probe needs no multidrop support of its own: probe-rs drives the whole selection
+through `DAP_SWJ_Sequence` (dormant wake, line reset, then TARGETSEL as a raw 48-bit
+sequence, which isn't ACKed and so deliberately avoids `DAP_Transfer`). On an RP2040,
+`probe-rs info --target-sel 0x01002927` enumerates the debug tree (DPv2, MemoryAP, ROM
+table at `0xe00ff000`), and TARGETSEL tells the cores apart: core 0 (`0x01002927`) reports
+instance 0, core 1 (`0x11002927`) instance 1.
+
+On a DPv2 part, **a bare line reset leaves the DP deselected** until a TARGETSEL, so a
+silent DP after a line reset is expected, not a fault. Use the full JTAG-to-SWD switch, or
+a dormant wake and TARGETSEL, to resync.
+
+The background poll task doesn't implement multidrop selection (see
+[known-issues.md](known-issues.md)).

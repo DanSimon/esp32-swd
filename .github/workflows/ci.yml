@@ -1,0 +1,145 @@
+# CI on GitHub-hosted runners, no secrets, so it runs for outside pull requests too: the
+# firmware's formatting, lints, rustdoc and builds with the Xtensa toolchain, the dependency
+# policy, and the Python checks. The hardware tests (hwtests/) need a bench, so they don't run
+# here.
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  # Weekly, so a new advisory against Cargo.lock shows up without waiting for a pull request.
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  firmware:
+    name: Firmware
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # rust-toolchain.toml pins the toolchain as `esp-<version>`; install that release under
+      # that name, so CI checks with what local builds use.
+      - name: Toolchain pin
+        id: toolchain
+        run: |
+          name=$(sed -n 's/^channel = "\(esp-[^"]*\)"$/\1/p' rust-toolchain.toml)
+          test -n "$name"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "version=${name#esp-}" >> "$GITHUB_OUTPUT"
+      # espup looks the release up through the GitHub API; unauthenticated, that shares the
+      # runner's per-IP rate limit and fails when another job has used it up.
+      - uses: esp-rs/xtensa-toolchain@ec6d36527049a7f4fb2cb0c1a644668c1bb8a2a4 # v1.7.0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          buildtargets: esp32s3
+          name: ${{ steps.toolchain.outputs.name }}
+          version: ${{ steps.toolchain.outputs.version }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: rustfmt
+        run: cargo fmt --all --check
+      - name: clippy, every feature combination
+        run: scripts/clippy-features.sh
+      # Private items too: most modules are `pub(crate)`, so their docs only render with it.
+      - name: rustdoc, every feature combination
+        run: scripts/rustdoc-features.sh
+      # Only a link shows linker warnings, and only the final crate's rustc reports them, so
+      # they are denied there; `-D warnings` alone doesn't cover `linker_messages`.
+      - name: Release build
+        run: cargo rustc --release --locked -p esp32-swd-bin -- -D warnings -D linker-messages
+
+  deny:
+    name: cargo deny
+    runs-on: ubuntu-24.04
+    env:
+      # cargo-deny only reads `cargo metadata`, which any toolchain can produce; this skips
+      # installing the esp one that rust-toolchain.toml names.
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-deny@0.22
+      - name: cargo deny
+        run: cargo deny --locked check
+
+  python:
+    name: Python
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      # The firmware, swdprobe and the changelog's newest release share one version.
+      - name: version check
+        run: scripts/check-version.sh
+      - name: ruff check
+        run: uv run --locked ruff check
+      # The package directories only: run on tools/, ruff would reformat its README's code.
+      - name: ruff format
+        run: uv run --locked ruff format --check tools/swdprobe tools/tests hwtests
+      # tools/ only: the hwtests type check needs its unpublished dependencies.
+      - name: mypy
+        run: uv run --locked mypy
+
+  # swdprobe supports older Pythons than the repo's tooling does: its unit tests run on the
+  # oldest it supports and on the repo's own.
+  swdprobe:
+    name: swdprobe tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: swdprobe unit tests
+        working-directory: tools
+        run: uv run --locked --python ${{ matrix.python }} pytest
+
+  # The firmware builds on the oldest esp release matching `rust-version`. Warnings aren't
+  # denied: older lints differ from the pinned toolchain's, which the Firmware job checks.
+  msrv:
+    name: Firmware MSRV
+    runs-on: ubuntu-24.04
+    env:
+      MSRV: 1.88.0.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: MSRV matches rust-version
+        run: |
+          rv=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          test -n "$rv"
+          case "$MSRV" in "$rv".*) ;; *) echo "MSRV $MSRV doesn't match rust-version $rv"; exit 1 ;; esac
+      - uses: esp-rs/xtensa-toolchain@ec6d36527049a7f4fb2cb0c1a644668c1bb8a2a4 # v1.7.0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          buildtargets: esp32s3
+          name: esp-${{ env.MSRV }}
+          version: ${{ env.MSRV }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build
+        run: cargo +esp-$MSRV build --release --locked -p esp32-swd-bin

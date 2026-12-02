@@ -1,0 +1,5 @@
+# The Xtensa Rust toolchain the firmware builds with, pinned to one esp release: a new release
+# can bring new lints. The name is `esp-<version>`; CI installs that version under that name,
+# and the `espup install` command in README.md and docs/building.md does the same locally.
+[toolchain]
+channel = "esp-1.97.0.0"

@@ -1,0 +1,59 @@
+[package]
+name         = "esp32-swd"
+description  = "ESP32-S3 CMSIS-DAP v2 SWD debug probe firmware (core library)"
+version.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+repository.workspace   = true
+keywords.workspace     = true
+categories.workspace   = true
+publish      = false
+
+[features]
+default = ["neopixel", "poll"]
+# WS2812/Neopixel status LED. Disable for boards without one.
+neopixel = ["dep:esp-hal-smartled", "dep:smart-leds"]
+# Every port is polled from boot: the background poll task probes for a target
+# between host sessions so the status LED can show whether one is attached. Costs a
+# DPIDR read (after a JTAG-to-SWD switch until a target answers) every 100 ms while
+# idle; it never powers the target's debug domain up. Without it polling starts off,
+# so the probe touches the wire only when a host asks it to; a host can switch
+# polling per port either way (`DAP_Vendor5`).
+poll = []
+# Several target boards, one row of pins each (`PORTS` in config.rs). Internal:
+# enabled by `multiport-lines` or `multiprobe`.
+multiport = []
+# Lines mode: each board on its own SWDIO pads, one selected at a time by the port
+# vendor commands or a button that cycles ports.
+multiport-lines = ["multiport"]
+# One CMSIS-DAP v2 USB interface per port, each fixed to its own board, all usable at
+# once. Every port needs its own SWCLK, and its own nRESET or none.
+multiprobe = ["multiport"]
+# The binary runs the current monitor. The monitor itself lives in the
+# `current-monitor` crate; here this keeps the latest reading it publishes
+# (`monitor.rs`) for `DAP_Vendor4`, and sets the `DAP_Vendor3` feature bit.
+current-monitor = []
+test-pins = []
+test-swd = ["dep:esp-println"]
+
+[dependencies]
+esp-hal               = { version = "~1.0", features = ["esp32s3", "unstable"] }
+
+embassy-executor = { version = "0.9.1" }
+embassy-time     = { version = "0.5" }
+embassy-sync     = { version = "0.6" }
+embassy-futures  = { version = "0.1" }
+embassy-usb      = { version = "0.6" }
+
+# Neopixel via RMT (enabled by the `neopixel` feature)
+esp-hal-smartled = { version = "0.17", optional = true }
+smart-leds       = { version = "0.4", optional = true }
+
+# Logging via USB-JTAG serial (only needed for test-swd feature)
+esp-println      = { version = "0.16.1", features = ["esp32s3"], optional = true }
+
+# Utilities
+heapless         = { version = "0.8" }
+static_cell      = { version = "2" }
+critical-section = { version = "1" }

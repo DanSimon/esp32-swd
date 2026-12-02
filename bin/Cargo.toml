@@ -1,0 +1,48 @@
+[package]
+name         = "esp32-swd-bin"
+description  = "ESP32-S3 CMSIS-DAP v2 SWD debug probe firmware (binary)"
+version.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+repository.workspace   = true
+keywords.workspace     = true
+categories.workspace   = true
+publish      = false
+
+[features]
+# Default = what any ESP32-S3 board can run: the status LED (`PIN_NEOPIXEL` in
+# lib/src/config.rs, GPIO 48 by default; harmless on a board with nothing there) and
+# polling from boot. The current monitor is opt in, by naming its chip:
+#   Example board (INA228 + OLED):    --features ina228
+#   Bare probe, no LED, polling off:  --no-default-features
+default   = ["neopixel", "poll"]
+neopixel  = ["esp32-swd/neopixel"]
+# Every port polled from boot (the background poll drives the status LED between host
+# sessions); without it polling starts off until a host turns it on.
+poll      = ["esp32-swd/poll"]
+# Gates the current-monitor task; enabled implicitly by selecting an INA chip.
+current-monitor = ["dep:current-monitor", "esp32-swd/current-monitor"]
+# Multiple target boards, each on its own SWDIO pads, selected by host command or a
+# button. The default table uses the INA chip's I2C pins, so it builds without one:
+#   --features multiport-lines
+multiport-lines = ["esp32-swd/multiport-lines"]
+# One CMSIS-DAP probe per port (a USB interface each), all usable at once. Same
+# default table as lines mode:
+#   --features multiprobe
+multiprobe = ["esp32-swd/multiprobe"]
+test-pins = ["esp32-swd/test-pins"]
+test-swd  = ["esp32-swd/test-swd"]
+ina219    = ["current-monitor", "current-monitor/ina219"]
+ina226    = ["current-monitor", "current-monitor/ina226"]
+ina228    = ["current-monitor", "current-monitor/ina228"]
+
+[dependencies]
+esp32-swd            = { path = "../lib", default-features = false }
+current-monitor      = { path = "../current-monitor", optional = true, default-features = false }
+esp-hal              = { version = "~1.0", features = ["esp32s3", "unstable"] }
+esp-rtos             = { version = "0.2.0", features = ["embassy", "esp32s3"] }
+esp-bootloader-esp-idf = { version = "0.4.0", features = ["esp32s3"] }
+embassy-executor     = { version = "0.9.1" }
+embassy-futures      = { version = "0.1" }
+embassy-time         = "0.5"

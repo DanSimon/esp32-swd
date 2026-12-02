@@ -1,0 +1,15 @@
+[target.xtensa-esp32s3-none-elf]
+runner = "espflash flash --monitor --chip esp32s3"
+
+[build]
+rustflags = [
+  "-C", "link-arg=-nostartfiles",
+]
+target = "xtensa-esp32s3-none-elf"
+
+[env]
+# Embassy executor task arena size (bytes)
+EMBASSY_EXECUTOR_TASK_ARENA_SIZE = "65536"
+
+[unstable]
+build-std = ["core"]

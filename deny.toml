@@ -1,0 +1,53 @@
+# cargo-deny policy for the firmware's dependency tree: permissive licenses only, crates.io
+# only, and no known security advisories. CI runs `cargo deny check`.
+
+[graph]
+# The only target the firmware builds for; every feature, so no optional dependency is missed.
+targets = ["xtensa-esp32s3-none-elf"]
+all-features = true
+
+[advisories]
+# Vulnerabilities, unsound crates and yanked versions fail the check. Unmaintained crates do
+# too, but only when this workspace depends on them directly.
+unmaintained = "workspace"
+yanked = "deny"
+# heapless 0.8 is unsound in several APIs, fixed only in 0.9; esp-hal 1.0, embassy-sync
+# 0.6/0.7 and usb-device 0.3 all require ^0.8, so it stays until they move. The firmware's own
+# uses are `heapless::Vec<u8>` and `heapless::String`, which none of these concern, and its
+# panics never unwind (0577 is about unwinding). Drop these when the lock loses heapless 0.8.
+ignore = [
+    { id = "RUSTSEC-2026-0574", reason = "heapless 0.8, see above" },
+    { id = "RUSTSEC-2026-0575", reason = "heapless 0.8, see above" },
+    { id = "RUSTSEC-2026-0576", reason = "heapless 0.8, see above" },
+    { id = "RUSTSEC-2026-0577", reason = "heapless 0.8, see above" },
+    { id = "RUSTSEC-2026-0578", reason = "heapless 0.8, see above" },
+    { id = "RUSTSEC-2026-0579", reason = "heapless 0.8, see above" },
+    { id = "RUSTSEC-2026-0580", reason = "heapless 0.8, see above" },
+    { id = "RUSTSEC-2026-0581", reason = "heapless 0.8, see above" },
+    { id = "RUSTSEC-2026-0582", reason = "heapless 0.8, see above" },
+]
+
+[licenses]
+# What the tree uses today. Copyleft licenses (GPL, LGPL, MPL, ...) are deliberately absent.
+allow = [
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSL-1.0",
+    "MIT",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[bans]
+# Duplicate versions (several embassy-sync and heapless) come from esp-hal's own dependencies.
+multiple-versions = "allow"
+# Every crates.io dependency needs a version. The workspace's own path dependencies have none;
+# `allow-wildcard-paths` exempts them because every workspace crate is `publish = false`.
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

@@ -1,0 +1,41 @@
+# The fast checks, on each commit: rustfmt for the firmware workspace (lib, bin and
+# current-monitor), and ruff and mypy for the Python (hwtests/, tools/), with the ruff and
+# mypy pinned in uv.lock. The hwtests type check uses hwtests/uv.lock and needs its
+# unpublished dependencies. The slower checks (clippy, rustdoc, the builds, cargo deny,
+# the tests) run in CI and are listed in CONTRIBUTING.md. Install with
+# `uv run pre-commit install`.
+repos:
+  - repo: local
+    hooks:
+      - id: cargo-fmt
+        name: cargo fmt
+        entry: cargo fmt --all --check
+        language: system
+        types: [rust]
+        pass_filenames: false   # checks the whole workspace: lib, bin and current-monitor
+      - id: ruff
+        name: ruff
+        entry: uv run ruff check --force-exclude
+        language: system
+        types_or: [python, pyi]
+        files: ^(hwtests|tools)/
+      - id: ruff-format
+        name: ruff format
+        entry: uv run ruff format --force-exclude
+        language: system
+        types_or: [python, pyi]
+        files: ^(hwtests|tools)/
+      - id: mypy
+        name: mypy
+        entry: uv run mypy
+        language: system
+        types_or: [python, pyi]
+        files: ^tools/
+        pass_filenames: false   # checks the files configured in pyproject.toml as a whole
+      - id: mypy-hwtests
+        name: mypy (hwtests)
+        entry: uv run --directory hwtests mypy
+        language: system
+        types_or: [python, pyi]
+        files: ^hwtests/
+        pass_filenames: false   # checks the files configured in hwtests/pyproject.toml

@@ -1,0 +1,11 @@
+# USB access to esp32-swd probes, in CMSIS-DAP mode and in update mode, for users in the plugdev
+# group and whoever is at the seat. Install to /etc/udev/rules.d/, then run
+# `sudo udevadm control --reload-rules && sudo udevadm trigger` and replug the probe.
+
+# esp32-swd CMSIS-DAP v2 probe. 1209:0001 is pid.codes' shared test PID, for private testing
+# only: it is not unique, so this rule also matches any other test device using it, and it must
+# not be used on any device that is redistributed, sold or manufactured.
+SUBSYSTEM=="usb", ATTR{idVendor}=="1209", ATTR{idProduct}=="0001", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+
+# Espressif USB-Serial-JTAG (ESP32-S3 in update mode)
+SUBSYSTEM=="usb", ATTR{idVendor}=="303a", ATTR{idProduct}=="1001", MODE="0660", GROUP="plugdev", TAG+="uaccess"

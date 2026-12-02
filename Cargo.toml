@@ -1,0 +1,27 @@
+[workspace]
+members         = ["lib", "bin", "current-monitor"]
+default-members = ["bin"]
+resolver        = "2"
+
+# Shared package metadata, inherited by each crate via `field.workspace = true`.
+[workspace.package]
+version      = "0.3.0"
+edition      = "2024"
+rust-version = "1.88"
+license      = "MIT OR Apache-2.0"
+repository   = "https://github.com/DanSimon/esp32-swd"
+keywords     = ["esp32", "swd", "cmsis-dap", "debug-probe", "embedded"]
+categories   = ["embedded", "no-std", "hardware-support"]
+
+[profile.dev]
+opt-level = "s"
+debug     = true
+
+[profile.release]
+codegen-units    = 1
+opt-level        = "s"
+debug            = 2
+debug-assertions = false
+incremental      = false
+lto              = "fat"
+overflow-checks  = false

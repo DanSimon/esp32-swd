@@ -1,0 +1,30 @@
+[package]
+name         = "current-monitor"
+description  = "INA219/226/228 current-monitor driver with SSD1306 display for the esp32-swd probe"
+version.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+repository.workspace   = true
+keywords.workspace     = true
+categories.workspace   = true
+publish      = false
+
+[features]
+# Select exactly one INA current-monitor chip. `lib.rs` picks the driver at
+# compile time based on which is enabled; enabling none or more than one is a
+# compile error.
+default = ["ina228"]
+ina219  = []
+ina226  = []
+ina228  = []
+
+[dependencies]
+esp-hal           = { version = "~1.0", features = ["esp32s3", "unstable"] }
+embassy-embedded-hal = { version = "0.5", default-features = false }
+embassy-sync      = "0.7"
+embassy-time      = { version = "0.5" }
+embedded-graphics = "0.8"
+embedded-hal      = "1.0"
+heapless          = "0.8"
+ssd1306           = { version = "0.10.0", features = ["async"] }

@@ -1,0 +1,71 @@
+# Host-side Python library + CLI (`swdprobe`) for managing esp32-swd probes.
+
+[project]
+name = "swdprobe"
+version = "0.3.0"
+description = "Host-side library and CLI for managing esp32-swd CMSIS-DAP probes"
+readme = "README.md"
+license = "MIT OR Apache-2.0"
+# Copies of the repository's own; tests/test_release.py keeps them identical.
+license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
+authors = [{ name = "Dan Simon", email = "287961+DanSimon@users.noreply.github.com" }]
+requires-python = ">=3.12"
+# Only what CI runs on: Linux, the oldest supported Python and the repo's.
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Debuggers",
+    "Topic :: Software Development :: Embedded Systems",
+    "Typing :: Typed",
+]
+dependencies = [
+    "click>=8.1",
+    "pyusb>=1.3.1",
+]
+
+[project.urls]
+Homepage = "https://github.com/DanSimon/esp32-swd"
+Repository = "https://github.com/DanSimon/esp32-swd"
+Changelog = "https://github.com/DanSimon/esp32-swd/blob/master/CHANGELOG.md"
+Issues = "https://github.com/DanSimon/esp32-swd/issues"
+
+[project.scripts]
+swdprobe = "swdprobe.cli:cli"
+
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
+[build-system]
+# 1.27 is the first with PEP 639 `license-files`.
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["swdprobe"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "swdprobe",
+    "tests",
+    "README.md",
+    "LICENSE-MIT",
+    "LICENSE-APACHE",
+    "70-esp32-swd.rules",
+]
+
+# The library runs on older Pythons than the repo's own tooling does.
+[tool.ruff]
+extend = "../pyproject.toml"
+target-version = "py312"
+
+[tool.ruff.lint]
+# Docstrings must exist (D1); the D style rules beyond that aren't enforced.
+extend-select = ["D1"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D1"]

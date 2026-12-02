@@ -1,0 +1,69 @@
+# The hardware tests, a uv project of their own because pytest-hwi and probectl aren't
+# published yet. Run them from this directory: `uv run pytest` is a complete pytest-hwi run.
+[project]
+name = "esp32-swd-hwtests"
+# Never built or released, so not part of the firmware and swdprobe version; uv needs one.
+version = "0.1.0"
+description = "Hardware tests for the esp32-swd probe firmware"
+requires-python = ">=3.14"
+license = "MIT OR Apache-2.0"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    # The test runner, its rigs and the `hwi publish` command.
+    "pytest-hwi",
+    # The machine's bench inventory and probe leases, which the rigs find their probe in.
+    "probectl",
+    # Raw CMSIS-DAP v2 access to the probe from the tests.
+    "pyusb>=1.3.1",
+    # The host-side library under test, which the rigs also use to select ports.
+    "swdprobe",
+    "mypy>=2.4.0",
+    "pytest>=8.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+pytest-hwi = { git = "https://github.com/DanSimon/pytest-hwi", subdirectory = "pytest-hwi" }
+probectl = { git = "https://github.com/DanSimon/pytest-hwi", subdirectory = "probectl" }
+swdprobe = { path = "../tools", editable = true }
+
+[tool.probectl]
+# The project name the hardware tests lease their probes under (`probectl status`).
+project = "esp32-swd"
+
+[tool.pytest.ini_options]
+testpaths = ["."]
+# What a complete run covers, relative to this directory (pytest-hwi's default is `hwtests`).
+hwi_paths = ["."]
+markers = [
+    "reads: repeated reads through the probe",
+    "usb: USB framing and configuration",
+    "ports: port selection",
+    "concurrency: several ports in use at once (multiprobe)",
+    "status: what the probe reports about itself",
+    "polling: the polling switch (DAP_Vendor5)",
+    "protocol: how the probe answers unsupported, malformed and edge-case requests",
+    "nreset: needs a port with nRESET and a pull-up on it (skips ports without)",
+    "client: the swdprobe library against the probe",
+    "current: the current monitor's readings",
+    "probe_rs: runs probe-rs",
+    "slow: reboots the probe (needs espflash)",
+]
+# pyusb's ctypes structures, on Python 3.14.
+filterwarnings = ["ignore:Due to '_pack_':DeprecationWarning"]
+
+[tool.mypy]
+python_version = "3.14"
+files = ["."]
+check_untyped_defs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+
+# pyusb ships no type information.
+[[tool.mypy.overrides]]
+module = ["usb", "usb.*"]
+ignore_missing_imports = true

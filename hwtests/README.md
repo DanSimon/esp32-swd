@@ -1,0 +1,212 @@
+# esp32-swd hardware tests
+
+> **This suite erases and reflashes every target board on the probe's ports.** Whatever was
+> on them is lost.
+>
+> **It can't be run outside the project yet.** It needs
+> [pytest-hwi](https://github.com/DanSimon/pytest-hwi) and its
+> [probectl](https://github.com/DanSimon/pytest-hwi/tree/master/probectl) bench inventory,
+> which aren't published. The rest of the repo builds and tests without them.
+
+A [pytest-hwi](https://github.com/DanSimon/pytest-hwi) suite that tests the esp32-swd probe
+firmware, not the boards wired to it, against live probes. It runs against whatever
+firmware is on each probe: it doesn't build or flash the probe, so flash each probe with
+its build from the tree under test first. This directory is a uv project of its own
+(`pyproject.toml` holds the pytest and probectl settings), since its dependencies aren't
+published.
+
+## Running
+
+```bash
+cd hwtests
+uv run pytest --hwi-rigs '?'    # list the rigs and the build each probe runs
+uv run pytest                   # complete run → .git/pytest-hwi/<commit>.json
+uv run hwi publish              # commit statuses hwi, hwi/<rig> on HEAD (informational)
+uv run pytest -m reads -k dpidr # narrowed runs work too, but aren't recorded
+```
+
+The tests need `probe-rs` on `PATH`, and `espflash` for the `slow` tests.
+
+### Probes and rigs
+
+- The hardware comes from the machine's probectl bench inventory
+  (`[tool.probectl] project = "esp32-swd"`). The tests only use probes labeled
+  `esp32-swd=dut`, and never one marked manual. `probectl probe list` shows the probes,
+  their labels and the board on each port; after moving boards, `probectl scan` brings the
+  inventory up to date.
+- Rigs are probe **builds**: `single-port`, `multiport-lines`, `multiprobe`. Each is one
+  `dut` probe running that build plus every board on its ports. A rig finds its probe by
+  asking each `dut` probe on USB for its `DAP_Vendor3` port-mode bits (bit 3 lines, bit 4
+  multiprobe, neither single-port), so several `dut` probes, one per build, can be plugged
+  in at once; two on the same build is an error.
+- A rig only considers probes whose inventory port count fits its build: one port for
+  `single-port`, more for the other two, so it never leases a probe wired for another
+  build. Lines mode and `multiprobe` share one wiring, so one probe serves either rig, by
+  what it's flashed with.
+- A probe someone else holds a lease on isn't asked. If that leaves a rig with no probe
+  known to run its build, the rig leases the probes of its port count it couldn't ask and
+  picks among them once it holds them. `--hwi-rigs '?'` shows the build each `dut` probe
+  runs.
+- The session leases the whole probe (every port), so no other suite or `probectl run`
+  can use its boards meanwhile, and a run that finds it held stops at once, naming the
+  holder (`--hwi-wait` waits instead). `probectl status` shows the leases.
+- With no `HWI_RIGS`, the rigs whose build no `dut` probe runs are deselected; a machine
+  with no inventory deselects them all.
+
+### Boards
+
+- Every port of the probe needs a board, and the probe's port count in the inventory must
+  match the build's. The first test on a rig reads each port's DPIDR and errors, naming
+  the port, if a board doesn't answer, reads a DPIDR other than the inventory's (a board
+  without one in the inventory is taken as read), or has a device ID other than the
+  inventory's (read through probe-rs). An ID a closed debug port hides is checked after the
+  erase; one that still can't be read only warns.
+- Where a board's main flash starts comes from probe-rs's memory map for its chip
+  (`probe-rs chip info`): the first NVM region that holds 4 KiB, which is `0x0` on the
+  nRFs and `0x08000000` on the STM32G0. The tests read code there. A chip probe-rs doesn't
+  know, or whose flash doesn't start on a 1 KiB boundary, errors at the rig check.
+- The RAM word the tests overwrite is `0x20000000` on every board (`DEFAULT_RAM` in
+  `rigs.py`).
+
+### Polling
+
+- The tests expect every port polled, so a rig turns polling on for every port before its
+  first test and again after each one, whatever the build's default.
+- It notes which ports were polled before it changed anything, and puts that back when the
+  session releases the probe, even after a test rebooted it. A probe gone from USB by then
+  keeps what it has, with a warning.
+
+## Known state
+
+`known_state.py`: the first test on a rig then puts every board in the same state,
+whatever was left on it: fully erased, no watchdog running, and the core idling in the
+suite's own 4 KiB image at the start of its flash (a vector table, a `b .` loop and a
+pattern with a different value in each word, built in Python).
+
+- Each board is erased, left `WATCHDOG_OUTLAST_S` (12 s, one wait for all ports) for a
+  leftover watchdog to fire, since one outlives the erase and can close the debug port,
+  then erased again, flashed and reset, and checked over raw `dap.py`.
+- That costs about 12 s, plus two erases and a download per board, in every session,
+  narrowed runs included.
+- A watchdog with a period over 12 s isn't waited out; only a reset line or power control
+  could stop it.
+- It works on ports with or without nRESET wired: probe-rs's erase and reset send neither
+  `DAP_ResetTarget` nor `DAP_SWJ_Pins`, so a chip whose debug port a pin reset would close
+  (erased UICR) is safe.
+- Nothing up to and including the first erase is retried, so a board whose application
+  goes silent on SWD after a detach can fail it, and every test on the rig then errors
+  (see [docs/known-issues.md](../docs/known-issues.md#targets)). Later tests meet only the
+  suite's image, which never sleeps.
+
+## Checks
+
+- `uv run mypy`, from this directory, type-checks the suite. Ruff runs from the repo root,
+  with the rest of the Python (see [CONTRIBUTING.md](../CONTRIBUTING.md#checks)).
+- pre-commit runs both on each commit that touches `hwtests/`. Its mypy hook syncs this
+  project first, so without access to the dependencies above, commit a change here with
+  `SKIP=mypy-hwtests git commit …` and leave the type check to whoever can run it.
+
+## Layout
+
+Tests don't know about any particular chip: they loop over the probe's ports, and compare
+probe-rs reads with `dap.py` reads at the same address.
+
+- **Fixtures** (`conftest.py`): `probe` (every build), `selecting_probe` (single-port,
+  lines), `multiport_probe` (lines, `multiprobe`), `lines_probe` and `multiprobe_probe`.
+  Each gives a `Bench` (`rigs.py`): the probe's serial, `swdprobe` client, ports,
+  `selector(port)`, a raw `dap(port)` session and `probe_rs(..., port=)`. Those reach a port
+  the same way on every build: they select it on a one-interface build and open its own
+  interface on `multiprobe`. A one-interface build gets port 0 selected again after every
+  test, and every port polled after every test. `Bench.current(samples=N)` averages
+  current-monitor readings.
+- **`dap.py`**: a minimal CMSIS-DAP v2 host over pyusb, opened by serial and interface
+  (`iface=`, the port on `multiprobe`). The raw tests use it rather than probe-rs so every
+  ACK is counted with no host-side retries hiding it. It sends each request as one bulk
+  transfer of its exact length, as probe-rs does, and reads responses 512 bytes at a time,
+  the packet size the probe reports (a longer read would wait for a ZLP that a full packet
+  doesn't get).
+- **`test_protocol.py`**: how the probe answers requests CMSIS-DAP pins down. `DAP_Transfer`
+  requests with value match, match mask or timestamp end in a protocol error and never
+  reach the target (a value-match read whose match bytes would write RAM if run leaves it
+  alone); every command cut one byte short gets its smallest valid answer and the probe
+  stays in step; a session's `DAP_SWD_Configure` doesn't outlive it (the poll task keeps
+  finding the target); `DAP_SWJ_Pins` doesn't wait on pins it doesn't drive; a block write
+  completes before the probe answers, and a faulting AP write (an unprivileged write to
+  CPUID) reports FAULT on its own request; a 512-byte response ends without a ZLP.
+- **`test_nreset.py`** (marker `nreset`): nRESET is released by `DAP_Disconnect`, a USB
+  port reset, `DAP_Connect` and (lines mode) a port switch, held through probe-rs's attach
+  commands after `DAP_Connect`, and read back by `DAP_SWJ_Pins`. It needs a port with an
+  nRESET pad with a pull-up (the board's or a resistor), and skips ports whose
+  `DAP_ResetTarget` answers Execute = 0, as every port of the default multiport table does.
+  It replays probe-rs's connect-under-reset commands rather than running probe-rs, which
+  waits for the core to halt on a reset vector catch: that needs nRESET wired to the board.
+  To run it, give a port with a pull-up on a spare pad `nreset: Some(<pad>)` in a local
+  build and run `-m nreset`; the rest of the suite expects Execute = 1 to reset a real
+  board.
+- **`test_reads.py`**: on each port, DP and memory reads (single and block), request
+  lengths across USB packet boundaries, short sessions racing the poll task, and
+  `probe-rs read`; plus SET_CONFIGURATION re-sent mid-session. Each counts failures by port
+  and kind and fails on any.
+- **`test_polling.py`** (marker `polling`): the polling switch, `DAP_Vendor5`. Off and on
+  change only their port's bit and the every-port value changes them all; a port past the
+  last and an unknown action are refused and change nothing; on `multiprobe` a port is
+  switched through another port's interface while its own is held. With polling off a
+  port's target reads unknown at once and stays so (other `multiprobe` ports still read
+  present), and reads present again once it's on. The wire is left alone: a DP locked out
+  by a bad-parity request is still silent a second after `DAP_Disconnect` with polling off,
+  and answers with it on, the poll task's line reset having reached it (on boards whose DP
+  locks out, the nRF54L15s; it skips when none does). The setting outlasts an attach, a
+  block read, `DAP_Disconnect`, a USB port reset and (lines mode) a port switch.
+- **`test_status.py`**: the serial, firmware version and `DAP_Vendor3` (its build bits
+  match the rig, including the per-port LED bit), raw through `dap.py`, and that each board
+  is in the known state; on `multiprobe`, that each interface's session and target are its
+  own.
+- **`test_ports.py`**: the port commands (on `multiprobe`, that every port is fixed to its
+  interface and none can be selected), that each port reaches its own board, that no
+  deselected board answers alongside it, and that `probe-rs reset` resets each board (seen
+  through an NVIC priority mark, since probe-rs clears `S_RESET_ST` itself), even on a port
+  without nRESET. Lines mode adds: a halted board with a RAM marker survives traffic on the
+  other ports, and `DAP_ResetTarget` on one port never un-halts another.
+- **`test_concurrency.py`** (`multiprobe`): several ports in use at once. Interleaved and
+  parallel `dap.py` reads, parallel probe-rs runs, a held halted session that outlives
+  other ports' traffic and probe-rs attaches, a JTAG-to-SWD sequence split around other
+  ports' traffic, which shows no piece was dropped or misrouted (on each board whose DP
+  locks out after a bad-parity request, as the nRF54L15's does; it skips when none does),
+  a DPIDR request header split the same way and its ACK captured with `DAP_SWD_Sequence`,
+  which shows no clock edge leaked onto an off-wire port, `DAP_ResetTarget` and
+  `probe-rs reset` staying on their own board, and SET_CONFIGURATION with every interface's
+  toggles at mixed parities.
+- **`test_current.py`**: `DAP_Vendor4` on every build (no monitor exactly when
+  `DAP_Vendor3` bit 1 is clear); on a probe whose monitor is reading (a build with an INA
+  chip feature), that readings are fresh and plausible and that port 0's board draws a
+  different current halted than running (`C_DEBUGEN` set for both).
+- **`test_client.py`**: `swdprobe` against the real probe (per-port status and selectors on
+  `multiprobe`, `polling()` and `set_polling()`, `wait_for_target` failing at once on a port
+  with polling off, `swdprobe current --json`), including a bootloader round trip (marker
+  `slow`, needs `espflash`) after which every port is polled exactly when `DAP_Vendor3`
+  bit 0 says the build polls from boot.
+- **Markers:** `reads`, `usb`, `ports`, `status`, `polling`, `protocol`, `nreset`,
+  `client`, `current`, `concurrency`, `probe_rs`, `slow`.
+
+## LED check
+
+The LEDs can't be read over USB, so `led_check.py` walks a probe through them by eye:
+
+```bash
+cd hwtests
+uv run --no-project --with-editable ../tools --with pyusb python led_check.py [--serial S]
+```
+
+- It needs only `dap.py` and `swdprobe`, not pytest-hwi or probectl, so it runs on any
+  machine with `uv`. pytest doesn't collect it, and it takes no lease: on a bench machine,
+  hold the probe with `probectl run` while it runs.
+- It uses one port with a board: the selected one in lines mode, else the first whose
+  target reads present. The states: polling on everywhere; off on that port; off everywhere
+  (left out on a one-port probe); a session open on that port; DPIDR reads running on it;
+  the session closed; polling on everywhere again.
+- In each state it first checks what the probe reports (the polled ports from
+  `DAP_Vendor5`, and the port's target from `DAP_Vendor3`), then prints what each LED
+  should show and asks `y/n`. A build without a per-port strip (`DAP_Vendor3` bit 5 clear)
+  gets asked about the onboard LED only.
+- It prints `PASS` or `FAIL` per state, then `PASS (n/n)` or `FAIL (k of n)`, exits 0 only
+  if every state passed, and puts polling back as it found it however it ends.
