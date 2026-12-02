@@ -95,7 +95,7 @@ jobs:
       # The package directories only: run on tools/, ruff would reformat its README's code.
       - name: ruff format
         run: uv run --locked ruff format --check tools/swdprobe tools/tests hwtests
-      # tools/ only: the hwtests type check needs its unpublished dependencies.
+      # tools/ only: the hwtests type check runs from hwtests/, in pre-commit.
       - name: mypy
         run: uv run --locked mypy
 

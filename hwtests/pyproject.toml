@@ -1,5 +1,6 @@
-# The hardware tests, a uv project of their own because pytest-hwi and probectl aren't
-# published yet. Run them from this directory: `uv run pytest` is a complete pytest-hwi run.
+# The hardware tests, a uv project of their own because only they need pytest-hwi and
+# probectl, which come from the embedded-tools repository, not PyPI. Run them from this
+# directory: `uv run pytest` is a complete pytest-hwi run.
 [project]
 name = "esp32-swd-hwtests"
 # Never built or released, so not part of the firmware and swdprobe version; uv needs one.
@@ -27,8 +28,8 @@ dev = [
 package = false
 
 [tool.uv.sources]
-pytest-hwi = { git = "https://github.com/DanSimon/pytest-hwi", subdirectory = "pytest-hwi" }
-probectl = { git = "https://github.com/DanSimon/pytest-hwi", subdirectory = "probectl" }
+pytest-hwi = { git = "https://github.com/DanSimon/embedded-tools", tag = "v0.1.0", subdirectory = "pytest-hwi" }
+probectl = { git = "https://github.com/DanSimon/embedded-tools", tag = "v0.1.0", subdirectory = "probectl" }
 swdprobe = { path = "../tools", editable = true }
 
 [tool.probectl]

@@ -3,17 +3,17 @@
 > **This suite erases and reflashes every target board on the probe's ports.** Whatever was
 > on them is lost.
 >
-> **It can't be run outside the project yet.** It needs
-> [pytest-hwi](https://github.com/DanSimon/pytest-hwi) and its
-> [probectl](https://github.com/DanSimon/pytest-hwi/tree/master/probectl) bench inventory,
-> which aren't published. The rest of the repo builds and tests without them.
+> It needs [pytest-hwi](https://github.com/DanSimon/embedded-tools/tree/master/pytest-hwi)
+> and its [probectl](https://github.com/DanSimon/embedded-tools/tree/master/probectl) bench
+> inventory. The rest of the repo builds and tests without them.
 
-A [pytest-hwi](https://github.com/DanSimon/pytest-hwi) suite that tests the esp32-swd probe
-firmware, not the boards wired to it, against live probes. It runs against whatever
-firmware is on each probe: it doesn't build or flash the probe, so flash each probe with
-its build from the tree under test first. This directory is a uv project of its own
-(`pyproject.toml` holds the pytest and probectl settings), since its dependencies aren't
-published.
+A [pytest-hwi](https://github.com/DanSimon/embedded-tools/tree/master/pytest-hwi) suite that
+tests the esp32-swd probe firmware, not the boards wired to it, against live probes. It runs
+against whatever firmware is on each probe: it doesn't build or flash the probe, so flash
+each probe with its build from the tree under test first. This directory is a uv project of
+its own (`pyproject.toml` holds the pytest and probectl settings), since only it needs
+pytest-hwi and probectl, which come from the
+[embedded-tools](https://github.com/DanSimon/embedded-tools) repository, not PyPI.
 
 ## Running
 
