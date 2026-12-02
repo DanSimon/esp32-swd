@@ -37,7 +37,7 @@ select = ["E", "F", "W", "I", "UP", "B", "RUF"]
 # The formatter owns line length; what's left over is long string literals.
 ignore = ["E501"]
 
-# hwtests/ has its own, run from there, since its dependencies aren't published.
+# hwtests/ has its own, run from there, since only it needs pytest-hwi and probectl.
 [tool.mypy]
 python_version = "3.14"
 files = ["tools/swdprobe", "tools/tests"]

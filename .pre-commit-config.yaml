@@ -1,7 +1,7 @@
 # The fast checks, on each commit: rustfmt for the firmware workspace (lib, bin and
 # current-monitor), and ruff and mypy for the Python (hwtests/, tools/), with the ruff and
-# mypy pinned in uv.lock. The hwtests type check uses hwtests/uv.lock and needs its
-# unpublished dependencies. The slower checks (clippy, rustdoc, the builds, cargo deny,
+# mypy pinned in uv.lock. The hwtests type check uses hwtests/uv.lock and its
+# dependencies. The slower checks (clippy, rustdoc, the builds, cargo deny,
 # the tests) run in CI and are listed in CONTRIBUTING.md. Install with
 # `uv run pre-commit install`.
 repos:
