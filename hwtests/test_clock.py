@@ -15,7 +15,8 @@ pytestmark = pytest.mark.clock
 
 #: The slow clock the timing tests use.
 SLOW_HZ = 100_000
-#: A fast clock every bench board passes at, for the timing tests' contrast.
+#: A fast clock for the timing tests' contrast. Sequences need no answer from the
+#: target, so it needn't be a speed the board's reads work at.
 FAST_HZ = 4_000_000
 #: Bits in one timed DAP_SWJ_Sequence: the most one request carries.
 SEQUENCE_BITS = 256
