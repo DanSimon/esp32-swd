@@ -107,6 +107,59 @@ fn spi_config(freq_hz: u32) -> Config {
         .with_write_bit_order(BitOrder::LsbFirst)
 }
 
+/// SPI2's clock source, the APB clock. SCK is this divided by `pre × n` (`pre` 1–16, `n`
+/// 2–64), or this clock itself.
+const SPI_SOURCE_HZ: u32 = 80_000_000;
+/// The largest divider SPI2 can make, `16 × 64`.
+const MAX_DIVIDER: u32 = 1024;
+/// SPI2's slowest clock, 78.125 kHz.
+pub const MIN_CLOCK_HZ: u32 = SPI_SOURCE_HZ / MAX_DIVIDER;
+
+/// Whether SPI2 can divide its source by `d`: 1 (the source itself), or `pre × n`.
+const fn divider_exists(d: u32) -> bool {
+    if d == 1 {
+        return true;
+    }
+    let mut n = 2;
+    while n <= 64 {
+        if d.is_multiple_of(n) && d / n <= 16 {
+            return true;
+        }
+        n += 1;
+    }
+    false
+}
+
+/// The SWD clock a request for `hz` gets: the fastest SPI2 can make at or below
+/// `min(hz, SWD_MAX_FREQ_HZ)`, or `MIN_CLOCK_HZ` for a request below that. A host
+/// slowing the clock for a marginal target expects at most what it asked for, and
+/// esp-hal's divider search picks the nearest speed, which can be faster; handed a
+/// speed this returns, it lands on it exactly.
+pub const fn clock_for(hz: u32) -> u32 {
+    let hz = if hz < crate::config::SWD_MAX_FREQ_HZ {
+        hz
+    } else {
+        crate::config::SWD_MAX_FREQ_HZ
+    };
+    if hz <= MIN_CLOCK_HZ {
+        return MIN_CLOCK_HZ;
+    }
+    let mut d = SPI_SOURCE_HZ.div_ceil(hz);
+    while !divider_exists(d) {
+        d += 1;
+    }
+    SPI_SOURCE_HZ / d
+}
+
+const _: () = assert!(
+    clock_for(crate::config::SWD_MAX_FREQ_HZ) == crate::config::SWD_MAX_FREQ_HZ,
+    "SWD_MAX_FREQ_HZ must be a speed SPI2 can make exactly"
+);
+const _: () = assert!(
+    clock_for(crate::config::SWD_DEFAULT_FREQ_HZ) == crate::config::SWD_DEFAULT_FREQ_HZ,
+    "SWD_DEFAULT_FREQ_HZ must be a speed SPI2 can make exactly, at most SWD_MAX_FREQ_HZ"
+);
+
 /// Number of idle (SWDIO low) cycles clocked after every transfer.
 const TRAILING_IDLE_CYCLES: usize = 2;
 
@@ -126,6 +179,9 @@ pub struct SwdDriver {
     /// When set, still clock a dummy data phase after a WAIT/FAULT ACK.
     /// Off by default; only a host that sets DAP_SWD_Configure bit 2 wants it.
     data_phase: bool,
+    /// The SCK speed SPI2 is programmed for, in Hz.
+    #[cfg(probe)]
+    clock_hz: u32,
 }
 
 /// Builds a bit sequence LSB-first into a byte buffer sized for `xfer_bits`.
@@ -183,16 +239,34 @@ fn get_bits(buf: &[u8], start: usize, count: usize) -> u32 {
 impl SwdDriver {
     /// Build the driver over SPI2, on no pads and with no nRESET: `Ports::new` (or the
     /// `test-swd` bring-up) connects it to a port row with `connect_port`, which makes
-    /// SWDIO open-drain before SPI2 drives it. The SPI clock is fixed here, at
-    /// `SWD_DEFAULT_FREQ_HZ`.
+    /// SWDIO open-drain before SPI2 drives it. The clock starts at `SWD_DEFAULT_FREQ_HZ`.
     pub fn new(spi2: SPI2<'static>) -> Self {
-        let spi = Spi::new(spi2, spi_config(crate::config::SWD_DEFAULT_FREQ_HZ)).unwrap();
+        let clock_hz = crate::config::SWD_DEFAULT_FREQ_HZ;
+        let spi = Spi::new(spi2, spi_config(clock_hz)).unwrap();
         Self {
             spi,
             #[cfg(probe)]
             nreset: None,
             turnaround: 1,
             data_phase: false,
+            #[cfg(probe)]
+            clock_hz,
+        }
+    }
+
+    #[cfg(probe)]
+    /// Run the clock at `hz`, a speed `clock_for` returned. Reprograms SPI2 only when
+    /// the speed changes, so applying a session's clock before every command is free
+    /// while it stays the same.
+    ///
+    /// `apply_config` rewrites only the clock register, the bit order and the mode bits;
+    /// `xfer_bits` sets the framing bits it needs before every burst, so the two don't
+    /// disturb each other.
+    pub fn set_clock(&mut self, hz: u32) {
+        if hz != self.clock_hz {
+            // Only fails for a speed outside SPI2's range, which `clock_for` never gives.
+            let _ = self.spi.apply_config(&spi_config(hz));
+            self.clock_hz = hz;
         }
     }
 

@@ -55,6 +55,9 @@ pub struct PortSession {
     pub idle_cycles: u8,
     /// The last `DAP_SWD_Configure` byte, applied to the driver before every command.
     pub swd_config: u8,
+    /// The SWD clock from the last `DAP_SWJ_Clock` (as `swd::clock_for` resolved it),
+    /// applied to the driver before every command.
+    pub swd_clock_hz: u32,
     pub target: Target,
 }
 
@@ -65,6 +68,7 @@ impl PortSession {
             wait_retry_count: DEFAULT_WAIT_RETRIES,
             idle_cycles: 0,
             swd_config: DEFAULT_SWD_CONFIG,
+            swd_clock_hz: crate::config::SWD_DEFAULT_FREQ_HZ,
             target: Target::Unknown,
         }
     }
@@ -79,6 +83,8 @@ impl PortSession {
         self.idle_cycles = 0;
         self.swd_config = DEFAULT_SWD_CONFIG;
         swd.configure(DEFAULT_SWD_CONFIG);
+        self.swd_clock_hz = crate::config::SWD_DEFAULT_FREQ_HZ;
+        swd.set_clock(self.swd_clock_hz);
     }
 }
 
@@ -116,13 +122,15 @@ impl Probe {
     }
 
     /// Session `i` and the wire, set up for it: in `multiprobe` the wire is routed to
-    /// port `i`, and the driver gets the session's `DAP_SWD_Configure` settings.
+    /// port `i`, and the driver gets the session's `DAP_SWD_Configure` settings and
+    /// clock.
     pub fn bind(&mut self, i: usize) -> (&mut PortSession, &mut Wire) {
         let session = &mut self.sessions[i];
         let wire = &mut self.wire;
         #[cfg(feature = "multiprobe")]
         crate::port::route(wire, i);
         wire.adiv5.swd.configure(session.swd_config);
+        wire.adiv5.swd.set_clock(session.swd_clock_hz);
         (session, wire)
     }
 

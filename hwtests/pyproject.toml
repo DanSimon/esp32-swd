@@ -51,6 +51,7 @@ markers = [
     "nreset: needs a port with nRESET and a pull-up on it (skips ports without)",
     "client: the swdprobe library against the probe",
     "current: the current monitor's readings",
+    "clock: DAP_SWJ_Clock and the SWD clock",
     "probe_rs: runs probe-rs",
     "slow: reboots the probe (needs espflash)",
 ]

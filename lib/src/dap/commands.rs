@@ -153,7 +153,7 @@ pub fn dispatch(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) ->
         id::DAP_DELAY => cmd_delay(packet, response),
         id::DAP_RESET_TARGET => cmd_reset_target(response, ctx),
         id::DAP_SWJ_PINS => cmd_swj_pins(packet, response, ctx),
-        id::DAP_SWJ_CLOCK => cmd_swj_clock(response),
+        id::DAP_SWJ_CLOCK => cmd_swj_clock(packet, response, ctx),
         id::DAP_SWJ_SEQUENCE => cmd_swj_sequence(packet, response, ctx),
         id::DAP_SWD_CONFIGURE => cmd_swd_configure(packet, response, ctx),
         id::DAP_SWD_SEQUENCE => cmd_swd_sequence(packet, response, ctx),
@@ -287,7 +287,20 @@ fn err_resp(e: u8) -> u8 {
     }
 }
 
-/// SWD read, reissued up to `retries` more times while the target ACKs WAIT.
+/// How long a transfer packet may keep retrying WAITs, from when it starts. The
+/// watchdog fires after 5 s without the executor running, and one packet runs without
+/// an await; at slow clocks, a packet's retry counts alone could take far longer (two
+/// transfers' 65535 retries at 100 kHz is about 20 s). From 1 MHz up, a single
+/// transfer's retries run out before this does.
+const PACKET_WAIT_LIMIT: esp_hal::time::Duration = esp_hal::time::Duration::from_secs(3);
+
+/// When a transfer packet starting now stops retrying WAITs.
+fn wait_deadline() -> esp_hal::time::Instant {
+    esp_hal::time::Instant::now() + PACKET_WAIT_LIMIT
+}
+
+/// SWD read, reissued up to `retries` more times while the target ACKs WAIT, and only
+/// until `deadline`: past it, the WAIT stands as the transfer's answer.
 ///
 /// Every read goes through here, including the RDBUFF that collects a posted AP
 /// read: a posted access is still running when the AP read ACKs OK, so it is
@@ -297,10 +310,12 @@ fn read_retry(
     swd: &mut super::swd::SwdDriver,
     req: super::swd::Request,
     retries: u16,
+    deadline: esp_hal::time::Instant,
 ) -> Result<(super::swd::Ack, u32), u8> {
     let mut r = swd.read(req);
     for _ in 0..retries {
-        if !matches!(r, Ok((super::swd::Ack::Wait, _))) {
+        if !matches!(r, Ok((super::swd::Ack::Wait, _))) || esp_hal::time::Instant::now() >= deadline
+        {
             break;
         }
         r = swd.read(req);
@@ -308,16 +323,18 @@ fn read_retry(
     r
 }
 
-/// SWD write, reissued up to `retries` more times while the target ACKs WAIT.
+/// SWD write, reissued up to `retries` more times while the target ACKs WAIT, and
+/// only until `deadline`, as `read_retry`.
 fn write_retry(
     swd: &mut super::swd::SwdDriver,
     req: super::swd::Request,
     data: u32,
     retries: u16,
+    deadline: esp_hal::time::Instant,
 ) -> Result<super::swd::Ack, u8> {
     let mut r = swd.write(req, data);
     for _ in 0..retries {
-        if !matches!(r, Ok(super::swd::Ack::Wait)) {
+        if !matches!(r, Ok(super::swd::Ack::Wait)) || esp_hal::time::Instant::now() >= deadline {
             break;
         }
         r = swd.write(req, data);
@@ -340,6 +357,7 @@ fn cmd_transfer(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     crate::led::note_transfer(ctx.wire.port());
     let count = packet[2];
     let retry_max = ctx.session.wait_retry_count;
+    let deadline = wait_deadline();
     let mut offset = 3usize;
     let mut completed = 0u8;
     let mut last_resp = 0u8;
@@ -376,12 +394,12 @@ fn cmd_transfer(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
             if response.len() + 4 > response.capacity() {
                 break;
             }
-            match read_retry(&mut ctx.wire.adiv5.swd, req, retry_max) {
+            match read_retry(&mut ctx.wire.adiv5.swd, req, retry_max, deadline) {
                 Ok((Ack::Ok, posted)) => {
                     // AP reads are posted: the data phase holds the previous AP
                     // read's result.  Issue a DP RDBUFF to flush the actual value.
                     let data = if apndp {
-                        match read_retry(&mut ctx.wire.adiv5.swd, RDBUFF, retry_max) {
+                        match read_retry(&mut ctx.wire.adiv5.swd, RDBUFF, retry_max, deadline) {
                             Ok((Ack::Ok, d)) => d,
                             Ok((ack, _)) => {
                                 last_resp = ack as u8;
@@ -413,7 +431,7 @@ fn cmd_transfer(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
             let data = le32(packet, offset);
             offset += 4;
 
-            match write_retry(&mut ctx.wire.adiv5.swd, req, data, retry_max) {
+            match write_retry(&mut ctx.wire.adiv5.swd, req, data, retry_max, deadline) {
                 Ok(Ack::Ok) => {
                     last_resp = XFER_OK;
                     completed += 1;
@@ -432,7 +450,7 @@ fn cmd_transfer(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     }
 
     if last_resp == XFER_OK && check_write {
-        last_resp = match read_retry(&mut ctx.wire.adiv5.swd, RDBUFF, retry_max) {
+        last_resp = match read_retry(&mut ctx.wire.adiv5.swd, RDBUFF, retry_max, deadline) {
             Ok((ack, _)) => ack as u8,
             Err(e) => err_resp(e),
         };
@@ -462,6 +480,7 @@ fn cmd_transfer_block(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'
     let count = u16::from_le_bytes([packet[2], packet[3]]) as usize;
     let req_byte = packet[4];
     let retry_max = ctx.session.wait_retry_count;
+    let deadline = wait_deadline();
 
     let apndp = (req_byte & 0x01) != 0;
     let rnw = (req_byte & 0x02) != 0;
@@ -500,12 +519,12 @@ fn cmd_transfer_block(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'
 
     macro_rules! swd_read {
         ($req:expr) => {
-            read_retry(&mut ctx.wire.adiv5.swd, $req, retry_max)
+            read_retry(&mut ctx.wire.adiv5.swd, $req, retry_max, deadline)
         };
     }
     macro_rules! swd_write {
         ($req:expr, $val:expr) => {
-            write_retry(&mut ctx.wire.adiv5.swd, $req, $val, retry_max)
+            write_retry(&mut ctx.wire.adiv5.swd, $req, $val, retry_max, deadline)
         };
     }
 
@@ -652,9 +671,17 @@ fn swj_pins_levels(ctx: &Ctx<'_>) -> u8 {
 
 // --- DAP_SWJ_Clock (0x11) --------------------------------------------------
 
-/// Accepted but not applied: the SPI clock is fixed at build time
-/// (`SWD_DEFAULT_FREQ_HZ`, see config.rs) and not reconfigured at runtime.
-fn cmd_swj_clock(response: &mut DapResponse) {
+/// Set the session's SWD clock: the fastest SPI2 speed at or below the request, within
+/// `[swd::MIN_CLOCK_HZ, SWD_MAX_FREQ_HZ]` (`swd::clock_for`). It lasts until the
+/// session ends. A request of 0 is refused, as in Arm's reference firmware.
+fn cmd_swj_clock(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
+    let hz = le32(packet, 1);
+    if hz == 0 {
+        response.push(DAP_ERROR).ok();
+        return;
+    }
+    ctx.session.swd_clock_hz = super::swd::clock_for(hz);
+    ctx.wire.adiv5.swd.set_clock(ctx.session.swd_clock_hz);
     response.push(DAP_OK).ok();
 }
 

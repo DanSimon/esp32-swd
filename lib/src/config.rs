@@ -66,12 +66,18 @@ pub const PIN_I2C_SDA: u8 = 8;
 pub const PIN_USB_DM: u8 = 19;
 pub const PIN_USB_DP: u8 = 20;
 
-/// SWD clock in Hz. This is fixed at build time: SPI2 is configured once in
-/// `SwdDriver::new()`, and `DAP_SWJ_Clock` is accepted but ignored.
-///
-/// The practical ceiling is set by the SWDIO rise time, not the ESP32: the pad is
-/// open-drain, so a host-driven `1` is high-Z and the line is pulled up by the
-/// target (~13 kΩ on an nRF52840) against the cable capacitance. Targets with a
-/// weaker pull-up (~50-80 kΩ, e.g. RP2040) may need a lower value here or an
-/// external pull-up on SWDIO.
+/// SWD clock in Hz until a host sets one with `DAP_SWJ_Clock`, and again once its
+/// session ends. The background poll runs at it between host sessions. Must be a speed
+/// SPI2 can make exactly (80 MHz divided by `pre × n`, `pre` 1–16, `n` 2–64); the build
+/// checks.
 pub const SWD_DEFAULT_FREQ_HZ: u32 = 2_000_000;
+
+/// The fastest SWD clock a host can ask for: a faster `DAP_SWJ_Clock` request gets this.
+/// Must be a speed SPI2 can make exactly, as `SWD_DEFAULT_FREQ_HZ` must.
+///
+/// A target's own limit is usually lower, and set by the SWDIO rise time, not the
+/// ESP32: the pad is open-drain, so a host-driven `1` is high-Z and the line is pulled
+/// up by the target (~13 kΩ on an nRF52840) against the cable capacitance. A target
+/// with a weaker pull-up (~50-80 kΩ, e.g. RP2040) needs a slower clock from its host,
+/// or an external pull-up on SWDIO.
+pub const SWD_MAX_FREQ_HZ: u32 = 40_000_000;
