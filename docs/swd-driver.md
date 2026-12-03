@@ -1,11 +1,11 @@
 <!-- How the SWD driver clocks SWD through SPI2: the SPI mode, the two-burst transfer
-framing and its measured bit counts, and SWD multidrop. -->
+framing and its measured bit counts, the clock speed, and SWD multidrop. -->
 
 # SWD driver
 
 How `lib/src/dap/swd.rs` clocks SWD through the ESP32-S3's SPI2 peripheral, the burst
-framing it depends on, and notes on SWD multidrop. Read this before changing anything in
-the driver: several of its choices look arbitrary and aren't.
+framing it depends on, the clock speed, and notes on SWD multidrop. Read this before
+changing anything in the driver: several of its choices look arbitrary and aren't.
 
 ## Wiring and pads
 
@@ -18,10 +18,7 @@ the driver: several of its choices look arbitrary and aren't.
   the JTAG-to-SWD switch included. A `1` therefore depends entirely on the target's pull-up,
   and that RC against cable capacitance can exceed a bit period: a 13 kΩ pull-up (nRF52840)
   makes it at 2 MHz; a 50–80 kΩ one (RP2040) needs microseconds and may not. Such a target
-  needs a lower `SWD_DEFAULT_FREQ_HZ` or an external pull-up on SWDIO.
-- The SWD clock is fixed at build time: `SWD_DEFAULT_FREQ_HZ` = 2 MHz in
-  `lib/src/config.rs`. `DAP_SWJ_Clock` is accepted for protocol compatibility but doesn't
-  change it.
+  needs a slower clock from its host or an external pull-up on SWDIO.
 
 ## Transfers
 
@@ -77,6 +74,25 @@ flag can never be cleared and the DP FAULTs every later write.
 for their released runs. They haven't been re-derived against the measured framing, but
 they are recovery paths that end in driven-low idle cycles, so an extra released cycle is
 harmless.
+
+## Clock speed
+
+- **Setting it:** `DAP_SWJ_Clock` sets the clock per host session (`probe-rs --speed`, in
+  kHz). The session stores it, and `Probe::bind` applies it with the session's other
+  settings before every command and poll; `SwdDriver::set_clock` reprograms SPI2 only
+  when the speed changes. It goes back to `SWD_DEFAULT_FREQ_HZ` (2 MHz) when the session
+  ends. probe-rs sends 1 MHz unless given `--speed`.
+- **Which speed:** SPI2 runs at 80 MHz, or 80 MHz divided by `pre × n` (`pre` 1–16, `n`
+  2–64), from 78.125 kHz up. `swd::clock_for` picks the fastest of those at or below the
+  request and hands esp-hal that exact speed: esp-hal's own divider search picks the
+  nearest, which can be faster than asked. A request above 80 MHz gets 80 MHz, and one
+  below 78.125 kHz gets 78.125 kHz. Near the top the steps are coarse: 80, 40, 26.67, 20,
+  16, 13.33, 11.43, 10 MHz.
+- **How fast a target goes:** the probe doesn't cap the clock below SPI2's own range, but
+  a target is limited well before that by its wiring and the SWDIO rise time (above).
+  Try a speed, and drop back if probe-rs reports protocol errors or that the target
+  didn't respond. The hardware tests' clock sweep (`hwtests/test_clock_sweep.py`) finds
+  the fastest speed each board on a rig passes at.
 
 ## SWD multidrop
 

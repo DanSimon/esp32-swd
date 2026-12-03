@@ -8,6 +8,20 @@ share one version.
 
 ## [Unreleased]
 
+### Added
+
+- `DAP_SWJ_Clock` sets the SWD clock, so `probe-rs --speed` (and OpenOCD's
+  `adapter speed`, pyOCD's `-f`) work: the fastest speed the probe can make at or below the
+  request, from 78.125 kHz up to 80 MHz. Each host session has its own clock, back to
+  2 MHz when the session ends.
+
+### Changed
+
+- probe-rs sessions with no `--speed` run at probe-rs's default, 1 MHz, instead of 2 MHz.
+- A `DAP_Transfer` or `DAP_TransferBlock` request stops retrying WAITs 3 s after it
+  starts, so a slow clock can't run it into the probe's watchdog. Below 1 MHz this can cut
+  a large retry count short.
+
 ## [0.3.0] - 2026-12-02
 
 First public release.

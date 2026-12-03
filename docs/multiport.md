@@ -91,8 +91,9 @@ cargo run --release --features multiprobe
 The probe has one CMSIS-DAP v2 USB interface per port, named `CMSIS-DAP v2 port <n>`, and
 probe-rs sees each as a probe of its own. Debuggers on different ports run at the same
 time: the probe moves the wire between ports for each command, and each port keeps its own
-session, so a halted core on one port is left alone while the others are attached, read or
-reset. There is no port switching and no button.
+session, settings and SWD clock included, so a halted core on one port is left alone while
+the others are attached, read or reset, and each debugger's `--speed` applies to its own
+board. There is no port switching and no button.
 
 ```bash
 uv run swdprobe info            # one probe-rs selector per port
@@ -103,4 +104,4 @@ A probe-rs selector without the `-<n>` matches every port's interface, and probe
 asks which one to use, or fails without a terminal, so scripts must name the port.
 
 Command handlers run one at a time, so a long one on one port (a WAIT-retry loop, a
-`DAP_SWJ_Pins` wait) delays the others for its length.
+`DAP_SWJ_Pins` wait, a slow clock) delays the others for its length, at most 3 s.

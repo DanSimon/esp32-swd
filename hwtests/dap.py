@@ -366,6 +366,16 @@ class Dap:
     def disconnect(self) -> None:
         self.command(bytes([DAP_DISCONNECT]))
 
+    def swj_clock(self, hz: int) -> int:
+        """DAP_SWJ_Clock: ask for an SWD clock of `hz`. Returns the status byte."""
+        return self.command(bytes([DAP_SWJ_CLOCK]) + hz.to_bytes(4, "little"))[1]
+
+    def set_clock(self, hz: int) -> None:
+        """DAP_SWJ_Clock, raising unless the probe answers DAP_OK."""
+        status = self.swj_clock(hz)
+        if status != DAP_OK:
+            raise DapError(f"DAP_SWJ_Clock {hz} Hz: status {status:#04x}")
+
     def swj_sequence(self, bits: int, data: bytes) -> None:
         self.command(bytes([DAP_SWJ_SEQUENCE, bits & 0xFF]) + data)
 

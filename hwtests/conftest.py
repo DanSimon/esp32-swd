@@ -1,5 +1,7 @@
-"""The rig fixtures the hardware tests take, each over the probe builds a test applies to."""
+"""The rig fixtures the hardware tests take, each over the probe builds a test applies to,
+and the `--clock-sweep` option."""
 
+import pytest
 from pytest_hwi import rig_fixture
 
 from .rigs import multiport_lines, multiprobe, single_port
@@ -15,3 +17,11 @@ multiport_probe = rig_fixture(multiport_lines, multiprobe)
 lines_probe = rig_fixture(multiport_lines)
 #: One CMSIS-DAP interface per port, each fixed to its board and usable at once.
 multiprobe_probe = rig_fixture(multiprobe)
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--clock-sweep",
+        action="store_true",
+        help="run the SWD clock sweep (test_clock_sweep.py), which skips otherwise",
+    )

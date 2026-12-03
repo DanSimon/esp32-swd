@@ -56,14 +56,10 @@ pub fn check_and_clear() -> bool {
 }
 
 /// How long the executor may go without running before the watchdog resets the
-/// chip. One CMSIS-DAP command runs without an await. A transfer that exhausts
-/// 65535 WAIT retries ends its packet, so the worst such packet is a posted AP read
-/// that WAITs through all its retries before its OK, then an RDBUFF that exhausts
-/// them: 2 × 65536 attempts at 15.4 µs each (measured at the default 2 MHz) is
-/// about 2.0 s, longer with a slower `SWD_DEFAULT_FREQ_HZ`. `DAP_SWJ_Pins` waits at
-/// most 3 s. Not covered: a packet whose transfers each WAIT for most of a second
-/// and then succeed, which would need a target that stalls the bus that long, again
-/// and again.
+/// chip. One CMSIS-DAP command runs without an await. A transfer packet stops
+/// retrying WAITs 3 s after it starts (`PACKET_WAIT_LIMIT` in `dap::commands`),
+/// whatever the clock and however many transfers it holds, and `DAP_SWJ_Pins` waits
+/// at most 3 s, so no command comes near this.
 #[cfg(probe)]
 const WATCHDOG_TIMEOUT: esp_hal::time::Duration = esp_hal::time::Duration::from_secs(5);
 
