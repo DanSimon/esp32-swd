@@ -52,9 +52,20 @@ of `DAP_Transfer` (refused, below), and driving SWCLK or SWDIO from `DAP_SWJ_Pin
   reported on its own request.
 - **`DAP_TransferConfigure`:** the WAIT retry count is applied; the idle cycle count is
   stored but not applied between transfers.
+- **WAIT retries** stop 3 s after a `DAP_Transfer` or `DAP_TransferBlock` request starts,
+  as well as when the retry count runs out, and the transfer then ends with WAIT. A request
+  runs without the firmware's other tasks getting a turn, and the probe's watchdog resets
+  it after 5 s of that. From 1 MHz up a single transfer's 65535 retries run out first;
+  below 1 MHz a large retry count can be cut short.
 - **`DAP_WriteAbort`** answers `DAP_ERROR` if the ABORT write isn't ACKed OK.
-- **`DAP_SWJ_Clock`** is accepted and ignored: the SWD clock is fixed at build time
-  (`SWD_DEFAULT_FREQ_HZ`, 2 MHz).
+- **`DAP_SWJ_Clock`** sets the SWD clock for the interface's session: the fastest speed
+  SPI2 can make at or below the request, from 78.125 kHz up to `SWD_MAX_FREQ_HZ`
+  (11.43 MHz). SPI2 divides 80 MHz by a whole number, so the speeds near the top are
+  coarse (11.43, 10, 8.89, 8, 7.27 MHz, ...), and finer further down. A request above
+  `SWD_MAX_FREQ_HZ` gets that, a request below 78.125 kHz gets 78.125 kHz (faster than
+  asked), and a request of 0 answers `DAP_ERROR`. Until a host sends one, and once its
+  session ends, the clock is `SWD_DEFAULT_FREQ_HZ` (2 MHz); the background poll uses the
+  session's clock. See [swd-driver.md](swd-driver.md#clock-speed) for how fast it goes.
 - **`DAP_ResetTarget`:** on a port with no nRESET (`nreset: None`, any build) it does
   nothing and answers Execute = 0 (probe-rs resets over SWD anyway); elsewhere Execute = 1.
 - **`DAP_SWJ_Pins`** drives nRESET only (SWCLK and SWDIO stay with SPI2), and ignores the
@@ -66,8 +77,8 @@ of `DAP_Transfer` (refused, below), and driving SWCLK or SWDIO from `DAP_SWJ_Pin
   after connecting, so connect-under-reset works.
 - **Sessions:** `DAP_Disconnect`, disabled endpoints (bus reset, SET_CONFIGURATION 0) and
   a lines-mode port switch end the interface's session: nRESET released, and
-  `DAP_TransferConfigure` and `DAP_SWD_Configure` back to their defaults (100 WAIT
-  retries, 1-cycle turnaround, no forced data phase). On `multiprobe`, each interface's
+  `DAP_TransferConfigure`, `DAP_SWD_Configure` and `DAP_SWJ_Clock` back to their defaults
+  (100 WAIT retries, 1-cycle turnaround, no forced data phase, 2 MHz). On `multiprobe`, each interface's
   session state is its own.
 
 ## USB framing

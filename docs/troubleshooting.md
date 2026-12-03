@@ -35,10 +35,10 @@ in update mode again, the build panics or hangs at start-up: flash a known-good 
 ## probe-rs reports protocol errors, or a target never attaches
 
 Most often the SWDIO line rises too slowly: the pad is open-drain and relies on the
-target's pull-up, which on some parts (the RP2040, for one) is too weak for 2 MHz over a
-cable. Add a 10 kΩ pull-up on SWDIO, or lower `SWD_DEFAULT_FREQ_HZ` in
-`lib/src/config.rs` and rebuild. `probe-rs --speed` has no effect: the clock is fixed at
-build time. See [hardware.md](hardware.md#swdio-and-the-pull-up).
+target's pull-up, which can be too weak for the clock asked for, over a cable or on some
+parts (the RP2040, for one). Lower the clock (`probe-rs --speed 500`,
+say; probe-rs's default is 1 MHz), or add a 10 kΩ pull-up on SWDIO. See
+[hardware.md](hardware.md#swdio-and-the-pull-up).
 
 Also check the wiring: SWDIO through 100 Ω from the `swdio` pad, the `swdio_sense` pad
 straight on SWDIO, and a common ground.

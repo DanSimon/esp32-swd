@@ -160,7 +160,10 @@ const _: () = {
     while d <= MAX_DIVIDER {
         let hz = SPI_SOURCE_HZ / d;
         if divider_exists(d) && hz <= crate::config::SWD_MAX_FREQ_HZ {
-            assert!(clock_for(hz) == hz, "clock_for must map each SPI2 speed to itself");
+            assert!(
+                clock_for(hz) == hz,
+                "clock_for must map each SPI2 speed to itself"
+            );
         }
         d += 1;
     }

@@ -2,9 +2,9 @@
 that makes reads and flashing. Skips unless the run passes `--clock-sweep`;
 add `-rP` to see its results table, which it prints rather than writes.
 
-On each port, at each speed from `SPEEDS` up: 1000 DPIDR reads, then 1024 random
-words written to RAM with DAP_TransferBlock and read back, then 64 KiB read from
-flash (timed, and compared with a read at the default clock). A speed fails at
+On each port, at each speed in `SPEEDS`, slowest first: 1000 DPIDR reads, then
+1024 random words written to RAM with DAP_TransferBlock and read back, then
+64 KiB read from flash (timed, and compared with a read at the default clock). A speed fails at
 its first error. A board stops going up after two failed speeds in a row. Then
 `probe-rs download` of the suite's image is timed at 1 MHz, 2 MHz and the fastest
 speed the board passed at. Only a failure at 2 MHz, the default clock, fails
@@ -22,11 +22,14 @@ import usb.core
 
 from . import dap, known_state
 from .rigs import Bench, Port, last_line
+from .test_clock import SWD_MAX_FREQ_HZ
 
 pytestmark = pytest.mark.clock
 
-#: The speeds swept, slowest first: each is one SPI2 makes exactly.
-SPEEDS = (
+#: The speeds swept, slowest first: each is one SPI2 makes exactly. Those above
+#: `SWD_MAX_FREQ_HZ` are left out, since the probe runs them at the ceiling; to
+#: sweep past it, raise it here and in `lib/src/config.rs` in a local build.
+ALL_SPEEDS = (
     100_000,
     500_000,
     1_000_000,
@@ -42,6 +45,7 @@ SPEEDS = (
     26_666_666,
     40_000_000,
 )
+SPEEDS = tuple(hz for hz in ALL_SPEEDS if hz <= SWD_MAX_FREQ_HZ)
 #: The probe's default clock, which must pass everywhere.
 DEFAULT_HZ = 2_000_000
 #: Failed speeds in a row after which a board isn't tried any faster.

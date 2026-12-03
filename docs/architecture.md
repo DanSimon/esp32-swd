@@ -95,12 +95,10 @@ one executor, so code that spins anywhere, the current monitor included, starves
 and the watchdog resets the chip. A boot whose reset reason is that watchdog (`CoreMwdt1`,
 which neither the ROM's watchdog nor the bootloader's produces) goes to update mode, which
 never arms it, so a hang there stays on USB-Serial-JTAG rather than looping. A CMSIS-DAP
-command runs without an await, and a transfer that exhausts its 65535 WAIT retries ends the
-packet, so the worst such packet, a posted read whose AP read WAITs through all its retries
-before its OK and whose `RDBUFF` then exhausts them, takes about 2 s. A packet whose
-transfers each WAIT for most of a second and then succeed could outlast the watchdog; that
-needs a target that stalls the bus that long, again and again, and is not handled. The
-bring-up test builds never take the PHY off USB-Serial-JTAG, so they don't arm it.
+command runs without an await, so a transfer request stops retrying WAITs 3 s after it
+starts, whatever the clock and however many transfers it holds; `DAP_SWJ_Pins` waits at
+most 3 s too. The bring-up test builds never take the PHY off USB-Serial-JTAG, so they
+don't arm it.
 
 ## `lib/` modules
 
@@ -112,13 +110,13 @@ bring-up test builds never take the PHY off USB-Serial-JTAG, so they don't arm i
 | `pins.rs` | Compile-time checks on every pin in `config.rs` (see [hardware.md](hardware.md#pin-checks)). They stand in for typed pin ownership, since the firmware takes pads by number |
 | `port.rs` | Port pins and per-port settings: `Ports` (enable pins, which port is on the wire, which ports are polled, and in `multiprobe` each port's nRESET). `Ports::new` connects SPI2 to port 0 at boot and holds every other SWCLK low. Lines mode's `select(port)` and button task; `multiprobe`'s `route(port)`, which moves the wire for one command without touching any session |
 | `bootloader.rs` | The update-mode flag (an RTC-RAM word, accessed volatile), the PHY switch and the purple blink; the panic path and the hang watchdog above |
-| `dap/probe.rs` | `Wire`, `PortSession` and `Probe`. `Probe::bind` routes and configures the wire per command; `PortSession::end` (on `DAP_Disconnect`, USB disable, a lines-mode port switch) releases nRESET and restores the session's defaults |
+| `dap/probe.rs` | `Wire`, `PortSession` and `Probe`. `Probe::bind` routes the wire per command and applies the session's `DAP_SWD_Configure` and clock; `PortSession::end` (on `DAP_Disconnect`, USB disable, a lines-mode port switch) releases nRESET and restores the session's defaults |
 | `dap/commands.rs` | CMSIS-DAP command parser and dispatcher |
 | `dap/swd.rs` | SWD protocol types (`Ack`, `Request`) and the SPI-backed `SwdDriver`, which starts on no pads; `connect_port` puts SPI2 and nRESET on a `PORTS` row. nRESET's pad has its input on, so `DAP_SWJ_Pins` can read it |
 | `dap/adiv5.rs` | ADIv5 DP layer: typed DP register access. Never requests DP power-up on its own behalf, and has no AP or memory layer: the host issues those itself as raw `DAP_Transfer` packets |
 | `monitor.rs` | The current monitor's latest reading (`Reading`, `publish`, `snapshot`). Without `current-monitor`, the snapshot always says the build has none |
 | `led.rs` | Probe status API (`ProbeState`, `set_state(port, ..)`, `note_transfer(port)`), kept per port, and the LED task, which also sums the ports up on the onboard LED |
-| `config.rs` | Pin assignments (`PORTS` and the `PIN_*` constants) and the SWD clock |
+| `config.rs` | Pin assignments (`PORTS` and the `PIN_*` constants) and the SWD clock's default and ceiling |
 | `pin_test.rs` | Hardware bring-up: blinks port 0's SWDIO, SWCLK and nRESET in turn (`test-pins` feature) |
 | `swd_test.rs` | Bare SWD comms test: JTAG-to-SWD switch, DPIDR read, power-up (`test-swd` feature) |
 

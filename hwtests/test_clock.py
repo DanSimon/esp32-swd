@@ -1,7 +1,8 @@
 """DAP_SWJ_Clock: a request of 0 is refused, the clock a host asks for is the one
 on the wire (timed through DAP_SWJ_Sequence, whose duration is all wire time
-once USB is subtracted), reads work across the range, each multiprobe session
-keeps its own clock, and DAP_Disconnect puts the default back."""
+once USB is subtracted), reads work across the range and at the ceiling, each
+multiprobe session keeps its own clock, and DAP_Disconnect puts the default
+back."""
 
 import time
 
@@ -25,6 +26,8 @@ SLOW_WIRE_S = SEQUENCE_BITS / SLOW_HZ
 TIMED = 20
 #: The clocks every port's reads are checked at.
 READ_CLOCKS = (100_000, 1_000_000, 2_000_000)
+#: `SWD_MAX_FREQ_HZ` in `lib/src/config.rs`: the fastest clock a host can ask for.
+SWD_MAX_FREQ_HZ = 11_428_571
 #: Written to each board's RAM word to check a write and a read at each clock.
 MARKER = 0xC10C_C10C
 
@@ -115,6 +118,21 @@ def test_reads_across_range(probe: Bench) -> None:
         for hz in READ_CLOCKS:
             with probe.dap(port.index) as p:
                 reads_at(p, port, hz)
+
+
+def test_reads_at_max(multiport_probe: Bench) -> None:
+    """At `SWD_MAX_FREQ_HZ`, DPIDR and a RAM word read right on at least one port.
+    How fast a board goes depends on its pull-up and wiring, so not every port
+    reaches it; the bench's multiport rigs have boards that do."""
+    errors = []
+    for port in multiport_probe.ports:
+        try:
+            with multiport_probe.dap(port.index) as p:
+                reads_at(p, port, SWD_MAX_FREQ_HZ)
+            return
+        except (AssertionError, dap.DapError) as e:
+            errors.append(f"port {port.index}: {e}")
+    pytest.fail(f"no port works at {SWD_MAX_FREQ_HZ / 1e6:.2f} MHz: " + "; ".join(errors))
 
 
 def test_disconnect_resets_clock(probe: Bench) -> None:

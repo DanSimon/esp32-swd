@@ -62,8 +62,10 @@ The SWDIO pad is open-drain: a `1` is high-Z, and the line's rising edge is left
 target's own pull-up. That is about 13 kΩ on an nRF52840 (fine at 2 MHz) but 50–80 kΩ on
 some parts such as the RP2040, where the RC rise time against cable capacitance can exceed
 a bit period. A 10 kΩ external pull-up on SWDIO is recommended; without one, a target with
-a weak pull-up may need a lower `SWD_DEFAULT_FREQ_HZ` in `lib/src/config.rs`. The clock is
-fixed at build time; `DAP_SWJ_Clock` (`probe-rs --speed`) doesn't change it.
+a weak pull-up may need a slower clock from its host (`probe-rs --speed 500`, say). The
+same rise time is what limits how fast a target goes: on the boards measured, 5 to
+11.43 MHz on short jumper wires, and 2 MHz on one
+([swd-driver.md](swd-driver.md#clock-speed)).
 
 Details of the driver are in [swd-driver.md](swd-driver.md).
 

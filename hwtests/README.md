@@ -27,6 +27,18 @@ uv run pytest -m reads -k dpidr # narrowed runs work too, but aren't recorded
 
 The tests need `probe-rs` on `PATH`, and `espflash` for the `slow` tests.
 
+### Clock sweep
+
+`test_clock_sweep.py` finds how fast the SWD clock can go on each board, and skips unless
+the run asks for it. Its results are in
+[docs/swd-driver.md](../docs/swd-driver.md#clock-speed). It takes a few minutes per rig, and prints its results rather than
+writing them anywhere:
+
+```bash
+uv run pytest --clock-sweep -rP              # a complete run, sweep included
+uv run pytest --clock-sweep -rP -k clock_sweep  # the sweep alone (not recorded)
+```
+
 ### Probes and rigs
 
 - The hardware comes from the machine's probectl bench inventory
@@ -175,6 +187,19 @@ probe-rs reads with `dap.py` reads at the same address.
   which shows no clock edge leaked onto an off-wire port, `DAP_ResetTarget` and
   `probe-rs reset` staying on their own board, and SET_CONFIGURATION with every interface's
   toggles at mixed parities.
+- **`test_clock.py`** (marker `clock`): `DAP_SWJ_Clock`. 0 Hz answers `DAP_ERROR`; the
+  clock on the wire is the one asked for, timed through 256-bit `DAP_SWJ_Sequence`s (at
+  100 kHz each takes at least its 2.56 ms of wire time, at 4 MHz well under that); DPIDR
+  and a RAM word read right at 100 kHz, 1 MHz and 2 MHz on every port; `DAP_Disconnect`
+  puts the default clock back; on a multiport rig, at least one board reads right at
+  `SWD_MAX_FREQ_HZ`; and on `multiprobe`, a port at 100 kHz stays slow through traffic on
+  ports at 4 MHz.
+- **`test_clock_sweep.py`** (marker `clock`, only with `--clock-sweep`): on each port, at
+  speeds from 100 kHz up to the firmware's `SWD_MAX_FREQ_HZ`, 1000 DPIDR reads, 1024 random words written to RAM and
+  read back, and 64 KiB read from flash, timed; a speed fails at its first error, and a
+  board stops going up after two failures in a row. Then `probe-rs download` of the
+  suite's image is timed at 1 MHz, 2 MHz and the fastest speed passed. It fails only if
+  2 MHz, the default, fails.
 - **`test_current.py`**: `DAP_Vendor4` on every build (no monitor exactly when
   `DAP_Vendor3` bit 1 is clear); on a probe whose monitor is reading (a build with an INA
   chip feature), that readings are fresh and plausible and that port 0's board draws a
@@ -184,7 +209,7 @@ probe-rs reads with `dap.py` reads at the same address.
   with polling off, `swdprobe current --json`), including a bootloader round trip (marker
   `slow`, needs `espflash`) after which every port is polled exactly when `DAP_Vendor3`
   bit 0 says the build polls from boot.
-- **Markers:** `reads`, `usb`, `ports`, `status`, `polling`, `protocol`, `nreset`,
+- **Markers:** `reads`, `usb`, `ports`, `status`, `polling`, `protocol`, `clock`, `nreset`,
   `client`, `current`, `concurrency`, `probe_rs`, `slow`.
 
 ## LED check

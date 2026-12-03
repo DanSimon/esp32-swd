@@ -8,8 +8,6 @@ fixes for common set-up problems are in [troubleshooting.md](troubleshooting.md)
 ## Not implemented
 
 - **JTAG and SWO:** SWD only.
-- **`DAP_SWJ_Clock` is ignored.** The SWD clock is fixed at build time
-  (`SWD_DEFAULT_FREQ_HZ`, 2 MHz), so `probe-rs --speed` has no effect.
 - **`DAP_Transfer` value match, match mask and timestamp** are refused with a protocol
   error rather than implemented.
 - **`DAP_TransferConfigure`'s idle cycle count** is stored but not applied between
@@ -23,8 +21,8 @@ fixes for common set-up problems are in [troubleshooting.md](troubleshooting.md)
 
 - **Every host-driven `1` on SWDIO relies on the target's pull-up.** The pad is never
   driven push-pull, `DAP_SWJ_Sequence` and the JTAG-to-SWD switch included. A target with a
-  weak pull-up may need a lower `SWD_DEFAULT_FREQ_HZ` or an external pull-up on SWDIO (see
-  [hardware.md](hardware.md#swdio-and-the-pull-up)).
+  weak pull-up may need a slower clock from its host (`probe-rs --speed`) or an external
+  pull-up on SWDIO (see [hardware.md](hardware.md#swdio-and-the-pull-up)).
 - **A 1-bit `DAP_SWJ_Sequence` can corrupt the bits around it.** A DPIDR request header
   sent by hand in pieces reads back fine when every piece is 2 bits or more. A 1-bit piece
   of value 0 makes the DP drop the request every time, and a 1-bit piece of value 1 does so
@@ -35,7 +33,10 @@ fixes for common set-up problems are in [troubleshooting.md](troubleshooting.md)
   part such as the RP2040 the status LED stays red even while the host is attached and
   working.
 - **Command handlers block the executor while they run**, so a WAIT-retry loop or a
-  `DAP_SWJ_Pins` wait stalls every interface's USB traffic for its length.
+  `DAP_SWJ_Pins` wait stalls every interface's USB traffic for its length, up to 3 s.
+- **Below 1 MHz, a transfer's WAIT retries can stop short of `DAP_TransferConfigure`'s
+  count:** a request stops retrying 3 s after it starts, which keeps it inside the
+  watchdog (see [cmsis-dap.md](cmsis-dap.md#behavior)).
 
 ## Targets
 
