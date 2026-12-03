@@ -99,8 +99,9 @@ harmless.
   11.43 MHz, unmeasured. To sweep past the ceiling, raise it in a local build.
 - **What it buys:** a block read's word costs about 20 µs of firmware and USB time besides
   its wire time (about 24 µs at 2 MHz, 4 µs at 11.43 MHz), so throughput grows much more
-  slowly than the clock: reads roughly double from 2 MHz to 11.43 MHz. A small image's `probe-rs download` is mostly fixed costs (attach,
-  erase), so it hardly changes.
+  slowly than the clock: reads roughly double from 2 MHz to 11.43 MHz. A small image's
+  `probe-rs download` is mostly fixed costs (attach, erase), so it gains less: 0.50 s at
+  2 MHz, 0.28–0.43 s at each board's fastest.
 
 Measured on 2026-12-03, on the firmware after 0.3.0, on two probes: a
 single-port build on one nRF52840 board, and a `multiprobe` build with four boards on
