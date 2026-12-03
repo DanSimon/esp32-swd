@@ -144,12 +144,27 @@ pub const fn clock_for(hz: u32) -> u32 {
     if hz <= MIN_CLOCK_HZ {
         return MIN_CLOCK_HZ;
     }
-    let mut d = SPI_SOURCE_HZ.div_ceil(hz);
+    // The smallest `d` with `SPI_SOURCE_HZ / d <= hz` in integer division, which is how a
+    // speed like 80 MHz / 6 is written (13_333_333): rounding the quotient up instead
+    // would take that request one divider slower.
+    let mut d = SPI_SOURCE_HZ / (hz + 1) + 1;
     while !divider_exists(d) {
         d += 1;
     }
     SPI_SOURCE_HZ / d
 }
+
+// Every speed SPI2 makes, up to the cap, gets itself.
+const _: () = {
+    let mut d = 1;
+    while d <= MAX_DIVIDER {
+        let hz = SPI_SOURCE_HZ / d;
+        if divider_exists(d) && hz <= crate::config::SWD_MAX_FREQ_HZ {
+            assert!(clock_for(hz) == hz, "clock_for must map each SPI2 speed to itself");
+        }
+        d += 1;
+    }
+};
 
 const _: () = assert!(
     clock_for(crate::config::SWD_MAX_FREQ_HZ) == crate::config::SWD_MAX_FREQ_HZ,
