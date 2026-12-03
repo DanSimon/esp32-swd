@@ -22,9 +22,8 @@ Limits, up front:
 
 - **SWD only:** no JTAG, no SWO.
 - **SWD clock:** the host sets it (`probe-rs --speed`, in kHz), from 78.125 kHz up to
-  11.43 MHz; probe-rs defaults to 1 MHz. How fast a target goes depends on its SWDIO
-  pull-up and wiring: 2 MHz worked on every board tested, 5–11.43 MHz on most
-  ([docs/swd-driver.md](docs/swd-driver.md#clock-speed)).
+  80 MHz; probe-rs defaults to 1 MHz. How fast a target goes depends on its SWDIO
+  pull-up and wiring ([docs/swd-driver.md](docs/swd-driver.md#clock-speed)).
 - **Hosts:** developed and tested on Linux. macOS should work but is untested. Windows
   isn't supported: CMSIS-DAP v2 needs a WinUSB descriptor the firmware doesn't have.
 - **Debuggers:** probe-rs is what everything is tested with. OpenOCD and pyOCD speak the

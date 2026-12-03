@@ -1,11 +1,10 @@
 <!-- How the SWD driver clocks SWD through SPI2: the SPI mode, the two-burst transfer
-framing and its measured bit counts, the clock speed and how fast it goes, and SWD
-multidrop. -->
+framing and its measured bit counts, the clock speed, and SWD multidrop. -->
 
 # SWD driver
 
 How `lib/src/dap/swd.rs` clocks SWD through the ESP32-S3's SPI2 peripheral, the burst
-framing it depends on, how fast it can go, and notes on SWD multidrop. Read this before
+framing it depends on, the clock speed, and notes on SWD multidrop. Read this before
 changing anything in the driver: several of its choices look arbitrary and aren't.
 
 ## Wiring and pads
@@ -83,42 +82,17 @@ harmless.
   settings before every command and poll; `SwdDriver::set_clock` reprograms SPI2 only
   when the speed changes. It goes back to `SWD_DEFAULT_FREQ_HZ` (2 MHz) when the session
   ends. probe-rs sends 1 MHz unless given `--speed`.
-- **Which speed:** SPI2 runs at 80 MHz divided by `pre × n` (`pre` 1–16, `n` 2–64), from
-  78.125 kHz up. `swd::clock_for` picks the fastest of those at or below the request,
-  capped at `SWD_MAX_FREQ_HZ`, and hands esp-hal that exact speed: esp-hal's own divider
-  search picks the nearest, which can be faster than asked. A request below 78.125 kHz
-  gets 78.125 kHz. Near the top the steps are coarse: 11.43, 10, 8.89, 8, 7.27, 6.67 MHz.
-- **The ceiling:** `SWD_MAX_FREQ_HZ` (11.43 MHz, 80 MHz / 7) is the fastest speed the
-  hardware tests' clock sweep (`hwtests/test_clock_sweep.py`) saw a board pass at.
-- **What limits it:** on every board measured, the SWDIO rise time (above), so it differs
-  by board and wiring. Each failing speed failed with no ACK at all (the line read high
-  where the target should have answered), never with a shifted ACK or wrong data, which
-  a capture lag that changes with speed would give; and boards on the same probe stopped
-  at different speeds. The ±1 offsets below held on every board up to its own limit. The
-  probe's own limit wasn't reached; a target with a strong pull-up on SWDIO might go past
-  11.43 MHz, unmeasured. To sweep past the ceiling, raise it in a local build.
-- **What it buys:** a block read's word costs about 20 µs of firmware and USB time besides
-  its wire time (about 24 µs at 2 MHz, 4 µs at 11.43 MHz), so throughput grows much more
-  slowly than the clock: reads roughly double from 2 MHz to 11.43 MHz. A small image's
-  `probe-rs download` is mostly fixed costs (attach, erase), so it gains less: 0.50 s at
-  2 MHz, 0.28–0.43 s at each board's fastest.
-
-Measured on 2026-12-03, on the firmware after 0.3.0, on two probes: a
-single-port build on one nRF52840 board, and a `multiprobe` build with four boards on
-jumper wires. No external pull-ups. Reads are 64 KiB of flash through
-`DAP_TransferBlock`; downloads are probe-rs 0.32 flashing a 4 KiB image.
-
-| Board | Fastest passed | Fails at | Reads, KiB/s: 1 MHz / 2 MHz / fastest | Download, s: 1 MHz / 2 MHz / fastest |
-|-------|----------------|----------|----------------------------------------|---------------------------------------|
-| nRF52840 (single-port) | 2 MHz | 4 MHz | 51 / 82 / 82 | 0.57 / 0.49 / 0.49 |
-| nRF52833 (`multiprobe` port 0) | 11.43 MHz | 13.33 MHz | 52 / 82 / 165 | 0.58 / 0.50 / 0.41 |
-| nRF54L15 (`multiprobe` port 1) | 11.43 MHz | 13.33 MHz | 52 / 82 / 163 | 0.45 / 0.38 / 0.28 |
-| nRF52840 (`multiprobe` port 2) | 8 MHz | 10 MHz | 51 / 80 / 151 | 0.57 / 0.50 / 0.42 |
-| nRF52840 (`multiprobe` port 3) | 5 MHz | 8 MHz | 51 / 81 / 127 | 0.57 / 0.51 / 0.43 |
-
-At 100 kHz every board reads 6.8 KiB/s. `--speed 2000` passed on every board measured;
-faster takes short wiring or a strong pull-up, so try it and drop back if probe-rs reports
-protocol errors or that the target didn't respond.
+- **Which speed:** SPI2 runs at 80 MHz, or 80 MHz divided by `pre × n` (`pre` 1–16, `n`
+  2–64), from 78.125 kHz up. `swd::clock_for` picks the fastest of those at or below the
+  request and hands esp-hal that exact speed: esp-hal's own divider search picks the
+  nearest, which can be faster than asked. A request above 80 MHz gets 80 MHz, and one
+  below 78.125 kHz gets 78.125 kHz. Near the top the steps are coarse: 80, 40, 26.67, 20,
+  16, 13.33, 11.43, 10 MHz.
+- **How fast a target goes:** the probe doesn't cap the clock below SPI2's own range, but
+  a target is limited well before that by its wiring and the SWDIO rise time (above).
+  Try a speed, and drop back if probe-rs reports protocol errors or that the target
+  didn't respond. The hardware tests' clock sweep (`hwtests/test_clock_sweep.py`) finds
+  the fastest speed each board on a rig passes at.
 
 ## SWD multidrop
 

@@ -59,13 +59,13 @@ of `DAP_Transfer` (refused, below), and driving SWCLK or SWDIO from `DAP_SWJ_Pin
   below 1 MHz a large retry count can be cut short.
 - **`DAP_WriteAbort`** answers `DAP_ERROR` if the ABORT write isn't ACKed OK.
 - **`DAP_SWJ_Clock`** sets the SWD clock for the interface's session: the fastest speed
-  SPI2 can make at or below the request, from 78.125 kHz up to `SWD_MAX_FREQ_HZ`
-  (11.43 MHz). SPI2 divides 80 MHz by a whole number, so the speeds near the top are
-  coarse (11.43, 10, 8.89, 8, 7.27 MHz, ...), and finer further down. A request above
-  `SWD_MAX_FREQ_HZ` gets that, a request below 78.125 kHz gets 78.125 kHz (faster than
-  asked), and a request of 0 answers `DAP_ERROR`. Until a host sends one, and once its
-  session ends, the clock is `SWD_DEFAULT_FREQ_HZ` (2 MHz); the background poll uses the
-  session's clock. See [swd-driver.md](swd-driver.md#clock-speed) for how fast it goes.
+  SPI2 can make at or below the request, from 78.125 kHz up to 80 MHz. SPI2 divides
+  80 MHz by a whole number, so the speeds near the top are coarse (80, 40, 26.67, 20,
+  16 MHz, ...), and finer further down. A request above 80 MHz gets 80 MHz, a request
+  below 78.125 kHz gets 78.125 kHz (faster than asked), and a request of 0 answers
+  `DAP_ERROR`. Until a host sends one, and once its session ends, the clock is
+  `SWD_DEFAULT_FREQ_HZ` (2 MHz); the background poll uses the session's clock. See
+  [swd-driver.md](swd-driver.md#clock-speed).
 - **`DAP_ResetTarget`:** on a port with no nRESET (`nreset: None`, any build) it does
   nothing and answers Execute = 0 (probe-rs resets over SWD anyway); elsewhere Execute = 1.
 - **`DAP_SWJ_Pins`** drives nRESET only (SWCLK and SWDIO stay with SPI2), and ignores the

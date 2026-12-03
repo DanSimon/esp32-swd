@@ -22,14 +22,12 @@ import usb.core
 
 from . import dap, known_state
 from .rigs import Bench, Port, last_line
-from .test_clock import SWD_MAX_FREQ_HZ
 
 pytestmark = pytest.mark.clock
 
-#: The speeds swept, slowest first: each is one SPI2 makes exactly. Those above
-#: `SWD_MAX_FREQ_HZ` are left out, since the probe runs them at the ceiling; to
-#: sweep past it, raise it here and in `lib/src/config.rs` in a local build.
-ALL_SPEEDS = (
+#: The speeds swept, slowest first, up to SPI2's fastest: each is one SPI2 makes
+#: exactly.
+SPEEDS = (
     100_000,
     500_000,
     1_000_000,
@@ -44,8 +42,8 @@ ALL_SPEEDS = (
     20_000_000,
     26_666_666,
     40_000_000,
+    80_000_000,
 )
-SPEEDS = tuple(hz for hz in ALL_SPEEDS if hz <= SWD_MAX_FREQ_HZ)
 #: The probe's default clock, which must pass everywhere.
 DEFAULT_HZ = 2_000_000
 #: Failed speeds in a row after which a board isn't tried any faster.

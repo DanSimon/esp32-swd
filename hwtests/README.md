@@ -30,9 +30,8 @@ The tests need `probe-rs` on `PATH`, and `espflash` for the `slow` tests.
 ### Clock sweep
 
 `test_clock_sweep.py` finds how fast the SWD clock can go on each board, and skips unless
-the run asks for it. Its results are in
-[docs/swd-driver.md](../docs/swd-driver.md#clock-speed). It takes a few minutes per rig,
-and prints its results rather than writing them anywhere:
+the run asks for it. It takes a few minutes per rig, and prints its results rather than
+writing them anywhere:
 
 ```bash
 uv run pytest --clock-sweep -rP              # a complete run, sweep included
@@ -191,13 +190,12 @@ probe-rs reads with `dap.py` reads at the same address.
   clock on the wire is the one asked for, timed through 256-bit `DAP_SWJ_Sequence`s (at
   100 kHz each takes at least its 2.56 ms of wire time, at 4 MHz well under that); DPIDR
   and a RAM word read right at 100 kHz, 1 MHz and 2 MHz on every port; `DAP_Disconnect`
-  puts the default clock back; on a multiport rig, at least one board reads right at
-  `SWD_MAX_FREQ_HZ`; and on `multiprobe`, a port at 100 kHz stays slow through traffic on
-  ports at 4 MHz.
+  puts the default clock back; and on `multiprobe`, a port at 100 kHz stays slow through
+  traffic on ports at 4 MHz.
 - **`test_clock_sweep.py`** (marker `clock`, only with `--clock-sweep`): on each port, at
-  speeds from 100 kHz up to the firmware's `SWD_MAX_FREQ_HZ`, 1000 DPIDR reads, 1024
-  random words written to RAM and read back, and 64 KiB read from flash, timed; a speed
-  fails at its first error, and a board stops going up after two failures in a row. Then
+  speeds from 100 kHz up to 80 MHz, 1000 DPIDR reads, 1024 random words written to RAM
+  and read back, and 64 KiB read from flash, timed; a speed fails at its first error, and
+  a board stops going up after two failures in a row. Then
   `probe-rs download` of the suite's image is timed at 1 MHz, 2 MHz and the fastest speed
   passed. It fails only if 2 MHz, the default, fails.
 - **`test_current.py`**: `DAP_Vendor4` on every build (no monitor exactly when

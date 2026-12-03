@@ -12,8 +12,8 @@ share one version.
 
 - `DAP_SWJ_Clock` sets the SWD clock, so `probe-rs --speed` (and OpenOCD's
   `adapter speed`, pyOCD's `-f`) work: the fastest speed the probe can make at or below the
-  request, from 78.125 kHz up to the new `SWD_MAX_FREQ_HZ` build setting. Each host
-  session has its own clock, back to 2 MHz when the session ends.
+  request, from 78.125 kHz up to 80 MHz. Each host session has its own clock, back to
+  2 MHz when the session ends.
 
 ### Changed
 

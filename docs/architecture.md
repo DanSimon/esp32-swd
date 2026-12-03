@@ -116,7 +116,7 @@ don't arm it.
 | `dap/adiv5.rs` | ADIv5 DP layer: typed DP register access. Never requests DP power-up on its own behalf, and has no AP or memory layer: the host issues those itself as raw `DAP_Transfer` packets |
 | `monitor.rs` | The current monitor's latest reading (`Reading`, `publish`, `snapshot`). Without `current-monitor`, the snapshot always says the build has none |
 | `led.rs` | Probe status API (`ProbeState`, `set_state(port, ..)`, `note_transfer(port)`), kept per port, and the LED task, which also sums the ports up on the onboard LED |
-| `config.rs` | Pin assignments (`PORTS` and the `PIN_*` constants) and the SWD clock's default and ceiling |
+| `config.rs` | Pin assignments (`PORTS` and the `PIN_*` constants) and the SWD clock's default |
 | `pin_test.rs` | Hardware bring-up: blinks port 0's SWDIO, SWCLK and nRESET in turn (`test-pins` feature) |
 | `swd_test.rs` | Bare SWD comms test: JTAG-to-SWD switch, DPIDR read, power-up (`test-swd` feature) |
 

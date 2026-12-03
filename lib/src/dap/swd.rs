@@ -114,6 +114,8 @@ const SPI_SOURCE_HZ: u32 = 80_000_000;
 const MAX_DIVIDER: u32 = 1024;
 /// SPI2's slowest clock, 78.125 kHz.
 pub const MIN_CLOCK_HZ: u32 = SPI_SOURCE_HZ / MAX_DIVIDER;
+/// SPI2's fastest clock, its source undivided.
+pub const MAX_CLOCK_HZ: u32 = SPI_SOURCE_HZ;
 
 /// Whether SPI2 can divide its source by `d`: 1 (the source itself), or `pre × n`.
 const fn divider_exists(d: u32) -> bool {
@@ -131,16 +133,12 @@ const fn divider_exists(d: u32) -> bool {
 }
 
 /// The SWD clock a request for `hz` gets: the fastest SPI2 can make at or below
-/// `min(hz, SWD_MAX_FREQ_HZ)`, or `MIN_CLOCK_HZ` for a request below that. A host
+/// `min(hz, MAX_CLOCK_HZ)`, or `MIN_CLOCK_HZ` for a request below that. A host
 /// slowing the clock for a marginal target expects at most what it asked for, and
 /// esp-hal's divider search picks the nearest speed, which can be faster; handed a
 /// speed this returns, it lands on it exactly.
 pub const fn clock_for(hz: u32) -> u32 {
-    let hz = if hz < crate::config::SWD_MAX_FREQ_HZ {
-        hz
-    } else {
-        crate::config::SWD_MAX_FREQ_HZ
-    };
+    let hz = if hz < MAX_CLOCK_HZ { hz } else { MAX_CLOCK_HZ };
     if hz <= MIN_CLOCK_HZ {
         return MIN_CLOCK_HZ;
     }
@@ -154,12 +152,12 @@ pub const fn clock_for(hz: u32) -> u32 {
     SPI_SOURCE_HZ / d
 }
 
-// Every speed SPI2 makes, up to the cap, gets itself.
+// Every speed SPI2 makes gets itself.
 const _: () = {
     let mut d = 1;
     while d <= MAX_DIVIDER {
         let hz = SPI_SOURCE_HZ / d;
-        if divider_exists(d) && hz <= crate::config::SWD_MAX_FREQ_HZ {
+        if divider_exists(d) {
             assert!(
                 clock_for(hz) == hz,
                 "clock_for must map each SPI2 speed to itself"
@@ -170,12 +168,8 @@ const _: () = {
 };
 
 const _: () = assert!(
-    clock_for(crate::config::SWD_MAX_FREQ_HZ) == crate::config::SWD_MAX_FREQ_HZ,
-    "SWD_MAX_FREQ_HZ must be a speed SPI2 can make exactly"
-);
-const _: () = assert!(
     clock_for(crate::config::SWD_DEFAULT_FREQ_HZ) == crate::config::SWD_DEFAULT_FREQ_HZ,
-    "SWD_DEFAULT_FREQ_HZ must be a speed SPI2 can make exactly, at most SWD_MAX_FREQ_HZ"
+    "SWD_DEFAULT_FREQ_HZ must be a speed SPI2 can make exactly"
 );
 
 /// Number of idle (SWDIO low) cycles clocked after every transfer.

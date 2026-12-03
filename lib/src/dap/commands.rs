@@ -672,7 +672,7 @@ fn swj_pins_levels(ctx: &Ctx<'_>) -> u8 {
 // --- DAP_SWJ_Clock (0x11) --------------------------------------------------
 
 /// Set the session's SWD clock: the fastest SPI2 speed at or below the request, within
-/// `[swd::MIN_CLOCK_HZ, SWD_MAX_FREQ_HZ]` (`swd::clock_for`). It lasts until the
+/// `[swd::MIN_CLOCK_HZ, swd::MAX_CLOCK_HZ]` (`swd::clock_for`). It lasts until the
 /// session ends. A request of 0 is refused, as in Arm's reference firmware.
 fn cmd_swj_clock(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     let hz = le32(packet, 1);
