@@ -1,7 +1,7 @@
 # CI on GitHub-hosted runners, no secrets, so it runs for outside pull requests too: the
 # firmware's formatting, lints, rustdoc and builds with the Xtensa toolchain, the dependency
-# policy, and the Python checks. The hardware tests (hwtests/) need a bench, so they don't run
-# here.
+# policy, and the Python checks. The hardware tests (hwtests/) are type-checked but need a
+# bench, so they don't run here.
 name: CI
 
 on:
@@ -95,8 +95,12 @@ jobs:
       # The package directories only: run on tools/, ruff would reformat its README's code.
       - name: ruff format
         run: uv run --locked ruff format --check tools/swdprobe tools/tests hwtests
-      # tools/ only: the hwtests type check runs from hwtests/, in pre-commit.
+      # The repo root's mypy checks tools/; hwtests/ is its own uv project, so its check runs
+      # from there.
       - name: mypy
+        run: uv run --locked mypy
+      - name: mypy (hwtests)
+        working-directory: hwtests
         run: uv run --locked mypy
 
   # swdprobe supports older Pythons than the repo's tooling does: its unit tests run on the

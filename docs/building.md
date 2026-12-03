@@ -179,4 +179,4 @@ commands, each as CI runs it; this section says what they cover.
 
 `uv run pre-commit install` runs `cargo fmt` and the Python checks on each commit. The
 hardware tests in [`hwtests/`](../hwtests/README.md) need a probe and boards, so CI
-doesn't run them.
+type-checks them but doesn't run them.
