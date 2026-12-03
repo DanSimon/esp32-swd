@@ -31,8 +31,8 @@ The tests need `probe-rs` on `PATH`, and `espflash` for the `slow` tests.
 
 `test_clock_sweep.py` finds how fast the SWD clock can go on each board, and skips unless
 the run asks for it. Its results are in
-[docs/swd-driver.md](../docs/swd-driver.md#clock-speed). It takes a few minutes per rig, and prints its results rather than
-writing them anywhere:
+[docs/swd-driver.md](../docs/swd-driver.md#clock-speed). It takes a few minutes per rig,
+and prints its results rather than writing them anywhere:
 
 ```bash
 uv run pytest --clock-sweep -rP              # a complete run, sweep included
@@ -195,11 +195,11 @@ probe-rs reads with `dap.py` reads at the same address.
   `SWD_MAX_FREQ_HZ`; and on `multiprobe`, a port at 100 kHz stays slow through traffic on
   ports at 4 MHz.
 - **`test_clock_sweep.py`** (marker `clock`, only with `--clock-sweep`): on each port, at
-  speeds from 100 kHz up to the firmware's `SWD_MAX_FREQ_HZ`, 1000 DPIDR reads, 1024 random words written to RAM and
-  read back, and 64 KiB read from flash, timed; a speed fails at its first error, and a
-  board stops going up after two failures in a row. Then `probe-rs download` of the
-  suite's image is timed at 1 MHz, 2 MHz and the fastest speed passed. It fails only if
-  2 MHz, the default, fails.
+  speeds from 100 kHz up to the firmware's `SWD_MAX_FREQ_HZ`, 1000 DPIDR reads, 1024
+  random words written to RAM and read back, and 64 KiB read from flash, timed; a speed
+  fails at its first error, and a board stops going up after two failures in a row. Then
+  `probe-rs download` of the suite's image is timed at 1 MHz, 2 MHz and the fastest speed
+  passed. It fails only if 2 MHz, the default, fails.
 - **`test_current.py`**: `DAP_Vendor4` on every build (no monitor exactly when
   `DAP_Vendor3` bit 1 is clear); on a probe whose monitor is reading (a build with an INA
   chip feature), that readings are fresh and plausible and that port 0's board draws a

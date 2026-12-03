@@ -5,8 +5,8 @@ multidrop. -->
 # SWD driver
 
 How `lib/src/dap/swd.rs` clocks SWD through the ESP32-S3's SPI2 peripheral, the burst
-framing it depends on, how fast it can go, and notes on SWD multidrop. Read this before changing anything in
-the driver: several of its choices look arbitrary and aren't.
+framing it depends on, how fast it can go, and notes on SWD multidrop. Read this before
+changing anything in the driver: several of its choices look arbitrary and aren't.
 
 ## Wiring and pads
 

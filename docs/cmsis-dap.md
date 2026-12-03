@@ -78,8 +78,8 @@ of `DAP_Transfer` (refused, below), and driving SWCLK or SWDIO from `DAP_SWJ_Pin
 - **Sessions:** `DAP_Disconnect`, disabled endpoints (bus reset, SET_CONFIGURATION 0) and
   a lines-mode port switch end the interface's session: nRESET released, and
   `DAP_TransferConfigure`, `DAP_SWD_Configure` and `DAP_SWJ_Clock` back to their defaults
-  (100 WAIT retries, 1-cycle turnaround, no forced data phase, 2 MHz). On `multiprobe`, each interface's
-  session state is its own.
+  (100 WAIT retries, 1-cycle turnaround, no forced data phase, 2 MHz). On `multiprobe`,
+  each interface's session state is its own.
 
 ## USB framing
 
