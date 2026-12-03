@@ -14,7 +14,8 @@ You need:
   1.7 GB): [docs/building.md](docs/building.md#toolchain) has the commands. Each shell
   that builds the firmware first runs `. ~/export-esp.sh`.
 - [uv](https://docs.astral.sh/uv/), for the Python tooling (`swdprobe`, ruff, mypy,
-  pre-commit), run from the repo root.
+  pre-commit), run from the repo root. Running `swdprobe` also needs
+  [libusb](https://libusb.info/); the checks below don't.
 
 Then:
 
@@ -53,6 +54,7 @@ scripts/check-version.sh
 uv run --locked ruff check
 uv run --locked ruff format --check tools/swdprobe tools/tests hwtests
 uv run --locked mypy
+(cd hwtests && uv run --locked mypy)
 (cd tools && uv run --locked --python 3.12 pytest)
 (cd tools && uv run --locked --python 3.14 pytest)
 cargo +esp-1.88.0.0 build --release --locked -p esp32-swd-bin
@@ -60,7 +62,7 @@ cargo +esp-1.88.0.0 build --release --locked -p esp32-swd-bin
 
 Two of them need more than the setup:
 
-- `cargo deny` is installed with `cargo install --locked cargo-deny@0.22`, the version CI
+- `cargo deny` is installed with `cargo install --locked cargo-deny@^0.22`, the version CI
   uses.
 - The last line is the build on the minimum supported toolchain, the oldest esp release
   matching `rust-version` in `Cargo.toml`. Install it alongside the pinned one, with its

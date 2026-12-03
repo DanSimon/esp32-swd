@@ -114,7 +114,8 @@ espflash resets the board when it finishes, and it re-enumerates as the probe
 replug it.
 
 **Updating a running probe** needs no button: the probe reboots into download mode on
-request ([uv](https://github.com/astral-sh/uv) runs the repo's `swdprobe` tool).
+request ([uv](https://github.com/astral-sh/uv) runs the repo's `swdprobe` tool, which
+needs [libusb](https://libusb.info/): see [tools/README.md](tools/README.md#setup)).
 
 ```console
 $ uv run swdprobe bootloader
@@ -148,6 +149,7 @@ probe-rs download --chip nRF52840_xxAA firmware.elf
 
 `swdprobe` lists probes, shows what each was built with and its target, switches ports and
 background polling, and reads the current monitor; see [tools/README.md](tools/README.md).
+It needs [libusb](https://libusb.info/).
 
 ```bash
 uv run swdprobe list
@@ -181,9 +183,10 @@ sold or manufactured: get your own VID/PID for that and set it where
 GitHub Actions (`.github/workflows/ci.yml`) checks every pull request: `rustfmt`, clippy
 and rustdoc on every supported feature combination with warnings as errors, a release
 build that links warning-free, `cargo deny check` (`deny.toml`), that the version files
-and the changelog agree, and ruff, mypy and the `swdprobe` unit tests.
-[CONTRIBUTING.md](CONTRIBUTING.md#checks) lists the commands to run them locally. The
-hardware tests need a bench, so CI doesn't run them.
+and the changelog agree, ruff, mypy on `swdprobe` and the hardware tests, and the
+`swdprobe` unit tests. [CONTRIBUTING.md](CONTRIBUTING.md#checks) lists the commands to run
+them locally. CI type-checks the hardware tests but doesn't run them, since they need a
+bench.
 
 ## License
 
