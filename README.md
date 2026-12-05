@@ -39,12 +39,14 @@ This is a hobby project: expect rough edges.
 | nRF52833 | | tested | tested |
 | nRF52840 | by hand | tested | tested |
 | nRF52810, nRF52832 | by hand | | |
-| RP2040 (SWD multidrop) | by hand | | |
+| RP2040 (SWD multidrop) | by hand | | tested |
 | STM32G030 | tested | | |
 
 - **tested:** the [hardware-test suite](hwtests/README.md) passes on it, on firmware
-  0.3.0. That covers attach, DP and memory reads, reset and **flash programming**: each run
-  erases every board, downloads a 4 KiB image with verify, and reads it back word for word.
+  0.3.0, or for the RP2040 on the unreleased changes. That covers attach, DP and memory
+  reads, reset and **flash programming**: each run erases every board (the RP2040 only
+  where the image goes), downloads a 4 KiB image with verify, and reads it back word for
+  word.
 - **by hand:** checked manually with probe-rs on an earlier firmware (attach, flash, and for
   the RP2040 multidrop enumeration of both cores); not covered by the suite.
 - The current monitor is tested with an INA228 only. nRESET handling is tested on a pad
@@ -52,8 +54,10 @@ This is a hobby project: expect rough edges.
   nRESET wired and a build with no nRESET pin, so probe-rs reset the boards over SWD and
   the nRESET tests skipped.
 
-There's nothing chip-specific in the firmware, so other Cortex-M parts with SWD should
-work. [docs/known-issues.md](docs/known-issues.md) lists what doesn't.
+The host drives everything target-specific, so other Cortex-M parts with SWD should work.
+The probe's own chip-specific code is limited to what it does without a host, such as finding
+an RP2040 between sessions. [docs/known-issues.md](docs/known-issues.md) lists what doesn't
+work.
 
 ## Wiring
 

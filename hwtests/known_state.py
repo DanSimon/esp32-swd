@@ -1,7 +1,7 @@
 """The known state the suite puts every board into before testing: erased, no
-watchdog running, and the core idling in a small image built here, at the start
-of the board's flash (the port's `flash`). Nothing in it is specific to a chip
-beyond that and RAM at the port's `ram`."""
+watchdog running, and the core idling in a small image built here, at the port's
+`flash`: the start of the board's flash, or past the boot block a chip such as
+the RP2040 needs there (`chips`)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
-from . import dap
+from . import chips, dap
 from .rigs import IMAGE_BYTES, Bench, Port, last_line
 
 #: The image's size in words.
@@ -47,9 +47,17 @@ def image_words(port: Port) -> list[int]:
 
 
 def image_bytes(port: Port) -> bytes:
-    """`image_words` as the binary probe-rs downloads."""
+    """`image_words` as a binary."""
     words = image_words(port)
     return struct.pack(f"<{len(words)}I", *words)
+
+
+def download_bytes(port: Port) -> tuple[int, bytes]:
+    """Where in flash, and what, probe-rs downloads: the image, behind the boot
+    block the chip needs and erased-flash padding up to the image."""
+    offset = chips.image_offset(port.chip)
+    head = chips.boot_block(port.chip).ljust(offset, b"\xff")
+    return port.flash - offset, head + image_bytes(port)
 
 
 def _probe_rs(bench: Bench, port: Port, where: str, command: str, *args: str) -> None:
@@ -71,9 +79,11 @@ def _probe_rs(bench: Bench, port: Port, where: str, command: str, *args: str) ->
 
 
 def _erase(bench: Bench, boards: Sequence[tuple[Port, str]]) -> None:
-    """Erase every board completely, opening any debug port that was closed."""
+    """Erase every board completely, opening any debug port that was closed;
+    a chip `chips.erase_all` leaves out is left to the download's erase."""
     for port, where in boards:
-        _probe_rs(bench, port, where, "erase", "--allow-erase-all")
+        if chips.erase_all(port.chip):
+            _probe_rs(bench, port, where, "erase", "--allow-erase-all")
 
 
 def flash(bench: Bench, boards: Sequence[tuple[Port, str]]) -> None:
@@ -88,7 +98,8 @@ def flash(bench: Bench, boards: Sequence[tuple[Port, str]]) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         for port, where in boards:
             path = Path(tmp) / f"known-state-{port.index}.bin"
-            path.write_bytes(image_bytes(port))
+            base, data = download_bytes(port)
+            path.write_bytes(data)
             _probe_rs(
                 bench,
                 port,
@@ -97,7 +108,7 @@ def flash(bench: Bench, boards: Sequence[tuple[Port, str]]) -> None:
                 "--binary-format",
                 "bin",
                 "--base-address",
-                hex(port.flash),
+                hex(base),
                 "--verify",
                 str(path),
             )

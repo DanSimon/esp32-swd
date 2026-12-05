@@ -54,6 +54,8 @@
 // line with the clock running is indistinguishable from a start bit.
 
 use esp_hal::Blocking;
+#[cfg(all(probe, feature = "multiport"))]
+use esp_hal::gpio::OutputSignal;
 use esp_hal::gpio::{AnyPin, DriveMode, Flex, InputConfig, OutputConfig};
 use esp_hal::peripherals::SPI2;
 use esp_hal::spi::master::{Config, Spi};
@@ -196,16 +198,16 @@ pub struct SwdDriver {
     clock_hz: u32,
 }
 
-/// Builds a bit sequence LSB-first into a byte buffer sized for `xfer_bits`.
-struct BitWriter {
-    buf: [u8; 8],
+/// Builds a bit sequence LSB-first into an `N`-byte buffer for `xfer_bits`.
+struct BitWriter<const N: usize> {
+    buf: [u8; N],
     len: usize,
 }
 
-impl BitWriter {
+impl<const N: usize> BitWriter<N> {
     const fn new() -> Self {
         Self {
-            buf: [0; 8],
+            buf: [0; N],
             len: 0,
         }
     }
@@ -380,6 +382,41 @@ impl SwdDriver {
     }
 
     #[cfg(probe)]
+    /// Wake a dormant SWD multidrop DP and select the one whose TARGETID is
+    /// `targetsel` (ARM IHI0031 §B4.3.4-5), leaving the wire ready for a DPIDR read:
+    ///   line reset → JTAG-to-dormant → selection alert → SWD activation →
+    ///   line reset and idle → TARGETSEL write
+    ///
+    /// These are the bits probe-rs sends. TARGETSEL goes out as a raw sequence with
+    /// its ACK phase released: no DP drives that ACK, by design, so a transfer would
+    /// stop at it. Only the poll task needs this; a host selects through
+    /// `DAP_SWJ_Sequence`.
+    pub fn select_multidrop(&mut self, targetsel: u32) {
+        let mut w = BitWriter::<48>::new();
+        w.push_run(true, 51);
+        w.push(0x33BB_BBBA, 31);
+        // The alert: 8 high to leave any half-seen alert, then 128 bits, low word first.
+        w.push_run(true, 8);
+        for word in [0x6209_F392, 0x8685_2D95, 0xE3DD_AFE9, 0x19BC_0EA2] {
+            w.push(word, 32);
+        }
+        // 4 low cycles, then the SWD activation code.
+        w.push(0x1A0, 12);
+        w.push_run(true, 51);
+        w.push_run(false, 3);
+        // TARGETSEL request header (0x99), 5 released cycles for turnaround, ACK and
+        // turnaround, the data and its parity, then 2 idle.
+        w.push(0x99, 8);
+        w.push_run(true, 5);
+        w.push(targetsel, 32);
+        w.push(targetsel.count_ones() & 1, 1);
+        w.push_run(false, 2);
+        let (len, nbytes) = (w.len, w.byte_len());
+        let mut buf = w.buf;
+        self.xfer_bits(&mut buf[..nbytes], len);
+    }
+
+    #[cfg(probe)]
     /// Drive an arbitrary bit sequence on SWDIO (used by DAP_SWJ_Sequence).
     /// Data is LSB-first within each byte. Clocks EXACTLY `bit_count` edges — no
     /// byte-rounding — so non-byte-aligned switch/reset sequences are bit-exact.
@@ -429,7 +466,7 @@ impl SwdDriver {
     /// ADD that cycle back, since transmit has no such lag — see there.
     fn xfer_request(&mut self, req: Request) -> u8 {
         let ack_gap = self.turnaround - 1;
-        let mut w = BitWriter::new();
+        let mut w = BitWriter::<8>::new();
         w.push(req.encode() as u32, 8);
         w.push_run(true, ack_gap + 3);
 
@@ -443,7 +480,7 @@ impl SwdDriver {
     /// Clock `released` cycles with SWDIO high-Z, then `low` idle cycles driven low.
     /// Closes out a transfer that has no data phase.
     fn xfer_tail(&mut self, released: usize, low: usize) {
-        let mut w = BitWriter::new();
+        let mut w = BitWriter::<8>::new();
         w.push_run(true, released);
         w.push_run(false, low);
         if w.len == 0 {
@@ -491,7 +528,7 @@ impl SwdDriver {
         }
 
         // Data(32) + Parity(1) + turnaround, all with the line released.
-        let mut w = BitWriter::new();
+        let mut w = BitWriter::<8>::new();
         w.push_run(true, 33 + self.turnaround);
         w.push_run(false, TRAILING_IDLE_CYCLES);
         let (len, nbytes) = (w.len, w.byte_len());
@@ -544,7 +581,7 @@ impl SwdDriver {
         // WDERRCLR shifted out, so WDATAERR can never be cleared, and the DP
         // FAULTs every later write.
         let parity = data.count_ones() & 1;
-        let mut w = BitWriter::new();
+        let mut w = BitWriter::<8>::new();
         w.push_run(true, self.turnaround + 1);
         w.push(data, 32);
         w.push(parity, 1);
@@ -575,15 +612,15 @@ impl SwdDriver {
 
     #[cfg(all(probe, feature = "multiport"))]
     /// First half of a port switch: release every pad of `from` that `to` doesn't have
-    /// in the same role. Releasing all of them before connecting any lets a pad change
-    /// role between rows.
+    /// in the same role, except its SWCLK, which stays driven low (`switch_swclk`).
+    /// Releasing all of them before connecting any lets a pad change role between rows.
     ///
     /// Only call with no transfer in flight (the DAP mutex is held, and `xfer_bits`
     /// blocks until its burst is done).
     pub fn release_lines(&mut self, from: &crate::config::Port, to: &crate::config::Port) {
         let moves = Moves::new(from, to);
         if moves.clock {
-            release(from.swclk);
+            switch_swclk(from.swclk, OutputSignal::GPIO);
         }
         if moves.data {
             release(from.swdio);
@@ -603,7 +640,7 @@ impl SwdDriver {
     pub fn connect_lines(&mut self, from: &crate::config::Port, to: &crate::config::Port) {
         let moves = Moves::new(from, to);
         if moves.clock {
-            connect_swclk(to.swclk);
+            switch_swclk(to.swclk, OutputSignal::FSPICLK);
         }
         if moves.data {
             connect_swdio(to.swdio, to.swdio_sense);
@@ -721,6 +758,34 @@ fn pad_high(n: u8) -> bool {
         gpio.in1().read().bits() >> (n - 32)
     };
     bits & 1 != 0
+}
+
+/// Move SWCLK pad `n`, a GPIO-matrix output, between SPI2's clock (`FSPICLK`) and its
+/// own GPIO_OUT bit held low (`GPIO`), by rewriting only its output select. FSPICLK idles
+/// low between bursts (SPI mode 0), so the pad is driven low throughout. Going through
+/// `Flex::new` instead floats it for about a microsecond, and a board that pulls SWCLK up
+/// (the RP2040) can see that as a clock edge: one with SWDIO high reads as a start bit
+/// and desyncs its DP. Only call it for a pad `connect_swclk` or `Ports::new` already
+/// made an output.
+#[cfg(all(probe, feature = "multiport"))]
+fn switch_swclk(n: u8, signal: OutputSignal) {
+    let gpio = esp_hal::peripherals::GPIO::regs();
+    let bit = 1 << (n % 32);
+    // SAFETY: write-1-to-set/clear registers touching only pad `n`'s bit, and its own
+    // output select; `n` is a `PORTS` SWCLK pad, which nothing else uses.
+    unsafe {
+        if n < 32 {
+            gpio.out_w1tc().write(|w| w.bits(bit));
+            gpio.enable_w1ts().write(|w| w.bits(bit));
+        } else {
+            gpio.out1_w1tc().write(|w| w.bits(bit));
+            gpio.enable1_w1ts().write(|w| w.bits(bit));
+        }
+        gpio.func_out_sel_cfg(n as usize).write(|w| {
+            w.out_sel().bits(signal as u16);
+            w.oen_sel().set_bit()
+        });
+    }
 }
 
 /// Connect SPI2's clock to pad `n`: push-pull, idling low (SPI mode 0).

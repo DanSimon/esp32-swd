@@ -135,11 +135,8 @@ impl Ports {
 fn move_wire(wire: &mut Wire, to: usize, between: impl FnOnce(&mut Ports, usize)) {
     let from = wire.ports.selected;
     let swd = &mut wire.adiv5.swd;
+    // Leaves the old SWCLK driven low; a shared one stays on SPI2.
     swd.release_lines(&PORTS[from], &PORTS[to]);
-    // A shared SWCLK stays on SPI2 (`release_lines` leaves it alone).
-    if PORTS[from].swclk != PORTS[to].swclk {
-        hold_low(PORTS[from].swclk);
-    }
     between(&mut wire.ports, from);
     swd.connect_lines(&PORTS[from], &PORTS[to]);
     wire.ports.selected = to;
@@ -192,8 +189,8 @@ pub fn route(wire: &mut Wire, port: usize) {
 }
 
 /// Drive SWCLK pad `n` low as a plain GPIO, so a board off the wire sees no clock
-/// edges: with its own SWCLK, its SWD state just pauses where its host left it. Takes
-/// the pad off SPI2, so only call it for a pad that isn't on the wire.
+/// edges: with its own SWCLK, its SWD state just pauses where its host left it. Only
+/// for the pads not on SPI2 at boot; a port switch keeps them low itself.
 fn hold_low(n: u8) {
     // SAFETY: `n` is a `PORTS` SWCLK pad not connected to SPI2, and the table's compile
     // checks keep it off every other pin the probe uses. Dropping the `Flex` leaves the

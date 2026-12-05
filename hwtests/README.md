@@ -74,8 +74,15 @@ uv run pytest --clock-sweep -rP -k clock_sweep  # the sweep alone (not recorded)
   erase; one that still can't be read only warns.
 - Where a board's main flash starts comes from probe-rs's memory map for its chip
   (`probe-rs chip info`): the first NVM region that holds 4 KiB, which is `0x0` on the
-  nRFs and `0x08000000` on the STM32G0. The tests read code there. A chip probe-rs doesn't
-  know, or whose flash doesn't start on a 1 KiB boundary, errors at the rig check.
+  nRFs and `0x08000000` on the STM32G0. The suite's image goes there and the tests read
+  code there, except on a chip that needs a boot block first (`chips.py`): on the RP2040
+  the image goes at `0x10000400`, behind a 256-byte stage-2 boot block at `0x10000000`
+  that sets up plain 03h-read XIP and jumps to it. A chip probe-rs doesn't know, or whose
+  image wouldn't start on a 1 KiB boundary, errors at the rig check.
+- `dap.py` selects a multidrop board's DP before anything else: it wakes the bus and tries
+  each TARGETSEL in `MULTIDROP_TARGETS` (the RP2040's core 0), and only then a plain
+  JTAG-to-SWD switch. After a line reset alone, an RP2040's writes can reach its Rescue DP,
+  where a power-up request holds the chip in reset.
 - The RAM word the tests overwrite is `0x20000000` on every board (`DEFAULT_RAM` in
   `rigs.py`).
 
@@ -90,7 +97,8 @@ uv run pytest --clock-sweep -rP -k clock_sweep  # the sweep alone (not recorded)
 ## Known state
 
 `known_state.py`: the first test on a rig then puts every board in the same state,
-whatever was left on it: fully erased, no watchdog running, and the core idling in the
+whatever was left on it: fully erased (the RP2040 only where the image goes, see
+`chips.py`), no watchdog running, and the core idling in the
 suite's own 4 KiB image at the start of its flash (a vector table, a `b .` loop and a
 pattern with a different value in each word, built in Python).
 
@@ -118,8 +126,9 @@ pattern with a different value in each word, built in Python).
 
 ## Layout
 
-Tests don't know about any particular chip: they loop over the probe's ports, and compare
-probe-rs reads with `dap.py` reads at the same address.
+Tests loop over the probe's ports, and compare probe-rs reads with `dap.py` reads at the
+same address. Chip-specific code is limited to what a board needs before it can be tested
+at all.
 
 - **Fixtures** (`conftest.py`): `probe` (every build), `selecting_probe` (single-port,
   lines), `multiport_probe` (lines, `multiprobe`), `lines_probe` and `multiprobe_probe`.
@@ -135,6 +144,8 @@ probe-rs reads with `dap.py` reads at the same address.
   transfer of its exact length, as probe-rs does, and reads responses 512 bytes at a time,
   the packet size the probe reports (a longer read would wait for a ZLP that a full packet
   doesn't get).
+- **`chips.py`**: what a chip needs before the suite can test it: the boot block ahead of
+  the image (the RP2040's stage 2, with its CRC), and so where the image starts.
 - **`test_protocol.py`**: how the probe answers requests CMSIS-DAP pins down. `DAP_Transfer`
   requests with value match, match mask or timestamp end in a protocol error and never
   reach the target (a value-match read whose match bytes would write RAM if run leaves it

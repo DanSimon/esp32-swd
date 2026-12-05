@@ -65,13 +65,14 @@ build without the `poll` feature starts that way at every boot. See
 
 ## The LED stays red while the host is attached
 
-The target is probably a multidrop part, such as the RP2040: the background poll doesn't
-select multidrop targets. The host session is unaffected. See
+The target is probably a multidrop part other than the RP2040: the background poll only
+selects the multidrop parts it knows. The host session is unaffected. See
 [known-issues.md](known-issues.md#swd).
 
 ## `probe-rs info` fails on a freshly powered RP2040
 
-A known issue that clears once anything has talked to the DP: run the command again. See
+Probably polling is off on that port: turn it on (`uv run swdprobe poll on`), or run the
+command again, which works once anything has woken the DP. See
 [known-issues.md](known-issues.md#targets).
 
 ## A target goes silent for a while after probe-rs detaches

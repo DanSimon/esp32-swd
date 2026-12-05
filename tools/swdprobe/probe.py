@@ -395,8 +395,8 @@ class Probe:
     def wait_for_target(self, timeout: float = 2.0, port: int | None = None) -> int:
         """Wait for the poll task to see a target on `port` and return its DPIDR. `port` is as
         for `status`, except that None means port 0 on a `multiprobe` probe. Raises
-        `TargetNotFound` on timeout, or at once on a port with polling off. The poll task can't
-        select a multidrop DP, so skip this on a multidrop target such as an RP2040."""
+        `TargetNotFound` on timeout, or at once on a port with polling off. The poll task selects
+        only the multidrop DPs it knows (the RP2040's), so skip this on other multidrop targets."""
         if self.multiprobe and port is None:
             port = 0
         deadline = time.monotonic() + timeout

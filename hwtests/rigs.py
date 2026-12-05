@@ -39,7 +39,7 @@ from pytest_hwi import BenchRig, BenchWarning, WrongBoard
 from pytest_hwi.bench import session_bench
 from swdprobe import CurrentStats, Probe, ProbeBusy, Status, SwdProbeError, list_probes
 
-from . import dap
+from . import chips, dap
 
 #: The project the rigs find their probe and lease it under, in the probectl inventory.
 PROJECT = "esp32-swd"
@@ -56,10 +56,12 @@ _REGION = re.compile(r"^\s*(\w+):\s+0x([0-9a-fA-F]+)\.\.0x([0-9a-fA-F]+)")
 
 @cache
 def flash_base(chip: str) -> int:
-    """Where `chip`'s main flash starts: the first NVM region in probe-rs's
-    memory map for it that holds the image, so it's where `probe-rs download`
-    accepts it. Raises, naming the chip, if there's none, or if it isn't on a
-    TAR auto-increment boundary (block reads from it would wrap)."""
+    """Where the suite's image goes in `chip`'s flash: the start of the first
+    NVM region in probe-rs's memory map for it that holds the image, so it's
+    where `probe-rs download` accepts it, past any boot block the chip needs
+    there (`chips.image_offset`). Raises, naming the chip, if there's none, or
+    if it isn't on a TAR auto-increment boundary (block reads from it would
+    wrap)."""
     try:
         out = subprocess.run(
             ["probe-rs", "chip", "info", chip], capture_output=True, text=True, timeout=30
@@ -72,7 +74,7 @@ def flash_base(chip: str) -> int:
         m = _REGION.match(line)
         if m is None or m[1] != "NVM":
             continue
-        start, end = int(m[2], 16), int(m[3], 16)
+        start, end = int(m[2], 16) + chips.image_offset(chip), int(m[3], 16)
         if end - start < IMAGE_BYTES:
             continue
         if start % dap.TAR_INC_BLOCK:

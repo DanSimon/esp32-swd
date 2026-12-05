@@ -1,8 +1,9 @@
 //! Background poll task: periodically probes each session's port for a target and
 //! tracks what it finds for that port's status LED and `DAP_Vendor3`, staying off any
 //! port whose polling is off (`DAP_Vendor5`) or whose host has an active CMSIS-DAP
-//! session.  Detection is a DPIDR read only: the poll never requests DP power-up or
-//! touches any other DP or AP register.
+//! session.  Detection is a DPIDR read, after selecting a known multidrop DP if no
+//! other answers: the poll never requests DP power-up or touches any other DP or AP
+//! register.
 
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::mutex::Mutex;
@@ -10,6 +11,11 @@ use embassy_time::{Duration, Timer};
 
 use crate::dap::{PortSession, Probe, SESSIONS, Target, adiv5};
 use crate::led::{ProbeState, set_state};
+
+/// TARGETSEL values the poll tries, in order, when no DP answers a line reset: a
+/// multidrop DP stays deselected from power-up until something selects it, so it
+/// can't otherwise be seen. Core 0 of the RP2040.
+const MULTIDROP_TARGETS: [u32; 1] = [0x0100_2927];
 
 /// Every 100 ms, poll each session's port in turn, taking the probe lock once per
 /// port like a command does, so the polls only ever run between commands.
@@ -47,9 +53,9 @@ fn poll_session(probe: &mut Probe, i: usize) {
         return;
     }
     // While a host session is active (DAP_Connect .. DAP_Disconnect), stay off the
-    // port entirely: our line resets would deselect a multidrop DP (e.g. RP2040) that
-    // the host just selected via TARGETSEL, and even a bare DPIDR probe is traffic the
-    // host didn't schedule.
+    // port entirely: our own TARGETSEL would switch a multidrop DP (e.g. RP2040) away
+    // from the one the host selected, and even a bare DPIDR probe is traffic the host
+    // didn't schedule.
     if probe.sessions[i].connected {
         return;
     }
@@ -60,7 +66,17 @@ fn poll_session(probe: &mut Probe, i: usize) {
     if !matches!(session.target, Target::Present(_)) {
         adiv5.swd.jtag_to_swd();
     }
-    session.target = match adiv5.dp_read(adiv5::dp::DPIDR) {
+    let mut dpidr = adiv5.dp_read(adiv5::dp::DPIDR);
+    // A selected multidrop DP stays selected through line resets, so once one is
+    // found the plain read above keeps finding it.
+    for targetsel in MULTIDROP_TARGETS {
+        if dpidr.is_ok() {
+            break;
+        }
+        adiv5.swd.select_multidrop(targetsel);
+        dpidr = adiv5.dp_read(adiv5::dp::DPIDR);
+    }
+    session.target = match dpidr {
         Ok(dpidr) => Target::Present(dpidr),
         Err(_) => Target::Absent,
     };

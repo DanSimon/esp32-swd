@@ -98,8 +98,8 @@ raises `InvalidPort`.
 
 `Status.target` is `PRESENT`, `ABSENT` or `UNKNOWN`, as described under
 [`DAP_Vendor3`](https://github.com/DanSimon/esp32-swd/blob/master/docs/vendor-commands.md#dap_vendor3-0x83-probe-status). `ABSENT` doesn't prove
-nothing is connected: the probe can't see a multidrop target such as an RP2040 on its own, so
-skip `wait_for_target` for those.
+nothing is connected: the probe sees only the multidrop targets it knows (the RP2040) on its
+own, so skip `wait_for_target` for others.
 
 ### Polling
 

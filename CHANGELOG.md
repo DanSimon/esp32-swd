@@ -14,6 +14,8 @@ share one version.
   `adapter speed`, pyOCD's `-f`) work: the fastest speed the probe can make at or below the
   request, from 78.125 kHz up to 80 MHz. Each host session has its own clock, back to
   2 MHz when the session ends.
+- The background poll finds an RP2040: when no DP answers, it wakes the SWD multidrop bus
+  and selects core 0, so the status LED and `DAP_Vendor3` see a freshly powered RP2040.
 
 ### Changed
 
@@ -21,6 +23,12 @@ share one version.
 - A `DAP_Transfer` or `DAP_TransferBlock` request stops retrying WAITs 3 s after it
   starts, so a slow clock can't run it into the probe's watchdog. Below 1 MHz this can cut
   a large retry count short.
+
+### Fixed
+
+- A multiport port switch no longer floats the SWCLK lines it moves. A board that pulls
+  SWCLK up, such as the RP2040, could see the float as a clock edge and lose sync with its
+  debug port, most often while other ports were busy.
 
 ## [0.3.0] - 2026-12-02
 
