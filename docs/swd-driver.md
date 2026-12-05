@@ -103,9 +103,14 @@ sequence, which isn't ACKed and so deliberately avoids `DAP_Transfer`). On an RP
 table at `0xe00ff000`), and TARGETSEL tells the cores apart: core 0 (`0x01002927`) reports
 instance 0, core 1 (`0x11002927`) instance 1.
 
-On a DPv2 part, **a bare line reset leaves the DP deselected** until a TARGETSEL, so a
-silent DP after a line reset is expected, not a fault. Use the full JTAG-to-SWD switch, or
-a dormant wake and TARGETSEL, to resync.
+A multidrop DP **powers up dormant**: it ignores line resets and the JTAG-to-SWD switch
+until it sees the selection alert, so a cold RP2040 is silent to a line reset and DPIDR
+read. Once woken and selected, a DP stays selected through line resets until it's powered
+off or sent dormant (`0xE3BC` after a line reset): on an RP2040, a line reset and DPIDR
+read answers from whichever DP the last TARGETSEL picked, the Rescue DP (`0x10212927`)
+included. A TARGETSEL that matches no DP silences them only until the next line reset.
 
-The background poll task doesn't implement multidrop selection (see
-[known-issues.md](known-issues.md)).
+The poll task wakes and selects a DP itself (`SwdDriver::select_multidrop`, the same bits
+probe-rs sends) when a line reset and DPIDR read gets no answer, trying each TARGETSEL in
+`MULTIDROP_TARGETS` (`lib/src/poll.rs`): core 0 of the RP2040. The DP it leaves selected
+doesn't matter to a host, which makes its own selection.

@@ -3,7 +3,7 @@ rather than through probe-rs: the tests use it to issue exactly the packets
 they mean to (sizes, batching, block lengths) and to count every ACK, so a
 failure points at the firmware rather than at a host library's retries.
 
-Only SWD on a single-drop DP is covered: JTAG-to-SWD, DP power-up, word reads
+Only SWD is covered: JTAG-to-SWD, multidrop selection, DP power-up, word reads
 and writes through MEM-AP 0, and halting the core through DHCSR. Plus the
 probe's own vendor commands (ports, status, the current monitor, polling)."""
 
@@ -468,6 +468,33 @@ class Dap:
         self.swj_sequence(16, b"\x9e\xe7")
         self.swj_sequence(56, b"\xff" * 7)
         self.swj_sequence(8, b"\x00")
+
+    def select_multidrop(self, targetsel: int) -> None:
+        """Wake a dormant multidrop DP and select the one whose TARGETID is
+        `targetsel`: line reset, JTAG-to-dormant, selection alert, SWD
+        activation, line reset and idle, then the TARGETSEL write as a raw
+        sequence, its ACK phase released (no DP drives it). The bits
+        probe-rs sends. A value no DP matches deselects them all."""
+        bits: list[int] = []
+
+        def push(value: int, count: int) -> None:
+            bits.extend((value >> i) & 1 for i in range(count))
+
+        push(0x7_FFFF_FFFF_FFFF, 51)
+        push(0x33BB_BBBA, 31)
+        push(0xFF, 8)
+        push(0x19BC_0EA2_E3DD_AFE9_8685_2D95_6209_F392, 128)
+        push(0x1A0, 12)
+        push(0x7_FFFF_FFFF_FFFF, 54)  # the last 3 low: idle
+        push(0x1F99, 13)
+        push(targetsel, 32)
+        push(targetsel.bit_count() & 1, 1)
+        push(0, 2)
+        # Pieces of 64 bits or fewer, none of them 1 bit long (docs/known-issues.md).
+        for start in range(0, len(bits), 64):
+            piece = bits[start : start + 64]
+            value = sum(b << i for i, b in enumerate(piece))
+            self.swj_sequence(len(piece), value.to_bytes((len(piece) + 7) // 8, "little"))
 
     def read_dpidr(self) -> int:
         """Connect, switch the wire to SWD and read DPIDR, touching nothing

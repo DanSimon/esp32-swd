@@ -63,11 +63,12 @@ share the wire.
 `lib::run` joins the USB task with the poll task and the optional ones:
 
 - **Poll**: probes each session's port for a target (a DPIDR read, after a JTAG-to-SWD
-  switch until a target answers, never a DP power-up) to drive `DAP_Vendor3`. It skips a
+  switch until a target answers, then a multidrop wake and TARGETSEL for each known
+  multidrop part if none does; never a DP power-up) to drive `DAP_Vendor3`. It skips a
   port with polling off (the per-port flags in `Ports`, switched by `DAP_Vendor5`; all on at
   boot with the `poll` feature, all off without), and a port while its host has a DAP
-  session active (`DAP_Connect` to `DAP_Disconnect`), so its line resets can't deselect a
-  multidrop DP such as the RP2040's. After each pass it sets every port's LED state: with
+  session active (`DAP_Connect` to `DAP_Disconnect`), so its TARGETSEL can't switch a
+  multidrop DP such as the RP2040's away from the one the host selected. After each pass it sets every port's LED state: with
   polling on, green for a present target and red otherwise; with it off, green during a
   session and off otherwise.
 - **LED** (`neopixel` feature): renders each port's status on the onboard WS2812 and, on

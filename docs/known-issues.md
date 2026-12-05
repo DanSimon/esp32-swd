@@ -28,10 +28,9 @@ fixes for common set-up problems are in [troubleshooting.md](troubleshooting.md)
   of value 0 makes the DP drop the request every time, and a 1-bit piece of value 1 does so
   only sometimes. The cause is unknown, possibly how SPI2 clocks a 1-bit `MS_DLEN`. probe-rs
   doesn't send 1-bit sequences, so it isn't affected.
-- **The status LED doesn't detect multidrop targets.** The background poll doesn't
-  implement multidrop selection (dormant wake and a TARGETSEL sweep), so on a multidrop
-  part such as the RP2040 the status LED stays red even while the host is attached and
-  working.
+- **The poll finds only the multidrop parts it knows.** It selects a multidrop DP by its
+  exact TARGETSEL, and knows only the RP2040's, so another multidrop part reads absent
+  (and its status LED stays red) even while a host is attached and working.
 - **Command handlers block the executor while they run**, so a WAIT-retry loop or a
   `DAP_SWJ_Pins` wait stalls every interface's USB traffic for its length, up to 3 s.
 - **Below 1 MHz, a transfer's WAIT retries can stop short of `DAP_TransferConfigure`'s

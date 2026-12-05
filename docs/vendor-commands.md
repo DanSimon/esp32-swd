@@ -97,8 +97,8 @@ port:
   interface (`DAP_Connect` to `DAP_Disconnect`). Polling off and an open session both keep
   the poll task off the port.
 - **Absent**: the last poll got no answer. This doesn't prove nothing is connected. The poll
-  task doesn't do multidrop selection, so an RP2040 reads absent even while a debugger can
-  attach to it.
+  task selects only the multidrop parts it knows (the RP2040), so another multidrop part
+  reads absent even while a debugger can attach to it.
 - **Present**: the DP answered, and the DPIDR field is filled in.
 
 Polls run every 100 ms, so a board that has just been selected takes at least that long to

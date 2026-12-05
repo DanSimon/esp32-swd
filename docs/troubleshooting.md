@@ -65,8 +65,8 @@ build without the `poll` feature starts that way at every boot. See
 
 ## The LED stays red while the host is attached
 
-The target is probably a multidrop part, such as the RP2040: the background poll doesn't
-select multidrop targets. The host session is unaffected. See
+The target is probably a multidrop part other than the RP2040: the background poll only
+selects the multidrop parts it knows. The host session is unaffected. See
 [known-issues.md](known-issues.md#swd).
 
 ## `probe-rs info` fails on a freshly powered RP2040

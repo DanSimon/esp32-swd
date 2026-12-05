@@ -52,8 +52,10 @@ This is a hobby project: expect rough edges.
   nRESET wired and a build with no nRESET pin, so probe-rs reset the boards over SWD and
   the nRESET tests skipped.
 
-There's nothing chip-specific in the firmware, so other Cortex-M parts with SWD should
-work. [docs/known-issues.md](docs/known-issues.md) lists what doesn't.
+The host drives everything target-specific, so other Cortex-M parts with SWD should work.
+The probe's own chip-specific code is limited to what it does without a host, such as finding
+an RP2040 between sessions. [docs/known-issues.md](docs/known-issues.md) lists what doesn't
+work.
 
 ## Wiring
 

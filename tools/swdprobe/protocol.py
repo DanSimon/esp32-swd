@@ -55,8 +55,8 @@ class TargetState(enum.Enum):
     """What the probe's poll task knows about the target on the selected port (on a `multiprobe`
     build, the asking interface's port). `UNKNOWN` during a host session, with the port's
     polling off, or before the first poll. `ABSENT` only means the last poll got no answer: the
-    poll task can't select a multidrop DP, so an RP2040 reads absent even while probe-rs can
-    attach to it."""
+    poll task selects only the multidrop DPs it knows (the RP2040's), so another multidrop part
+    reads absent even while probe-rs can attach to it."""
 
     UNKNOWN = 0
     ABSENT = 1

@@ -93,6 +93,9 @@ what each check covers.
 - Docs and comments describe what the code is and why it is that way, not how it got
   there: no change history or bug-hunt stories, which belong in commit messages. A
   measured value says how it was measured.
+- Chip-specific code is fine where a target needs it, kept to the smallest piece that does
+  the job: a TARGETSEL the poll tries, a boot block the hardware tests write. The CMSIS-DAP
+  command handlers stay one implementation for every target.
 - Each source file starts with a one- or two-sentence summary of what it holds (in Rust,
   a `//!` doc comment), and each top-level item has a doc comment.
 

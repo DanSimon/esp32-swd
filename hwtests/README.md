@@ -118,8 +118,9 @@ pattern with a different value in each word, built in Python).
 
 ## Layout
 
-Tests don't know about any particular chip: they loop over the probe's ports, and compare
-probe-rs reads with `dap.py` reads at the same address.
+Tests loop over the probe's ports, and compare probe-rs reads with `dap.py` reads at the
+same address. Chip-specific code is limited to what a board needs before it can be tested
+at all.
 
 - **Fixtures** (`conftest.py`): `probe` (every build), `selecting_probe` (single-port,
   lines), `multiport_probe` (lines, `multiprobe`), `lines_probe` and `multiprobe_probe`.
