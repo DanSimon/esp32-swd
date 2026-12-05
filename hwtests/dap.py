@@ -86,14 +86,14 @@ MONITOR_NOT_ANSWERING = 1
 MONITOR_READING = 2
 CURRENT_LEN = 23
 # DAP_Vendor5 actions, and the port byte that means every port.
-#: TARGETSEL values `read_dpidr` tries before a plain line reset, the
-#: firmware's list (`MULTIDROP_TARGETS` in lib/src/poll.rs): RP2040 core 0.
-MULTIDROP_TARGETS = (0x0100_2927,)
-
 POLL_OFF = 0
 POLL_ON = 1
 POLL_REPORT = 2
 EVERY_PORT = 0xFF
+
+#: TARGETSEL values `read_dpidr` tries before a plain line reset, the
+#: firmware's list (`MULTIDROP_TARGETS` in lib/src/poll.rs): RP2040 core 0.
+MULTIDROP_TARGETS = (0x0100_2927,)
 
 # DAP_Transfer request bytes: APnDP (bit 0), RnW (bit 1), A[3:2] (bits 2-3).
 DP_R_DPIDR = 0x02
