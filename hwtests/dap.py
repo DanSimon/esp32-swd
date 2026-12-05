@@ -86,6 +86,10 @@ MONITOR_NOT_ANSWERING = 1
 MONITOR_READING = 2
 CURRENT_LEN = 23
 # DAP_Vendor5 actions, and the port byte that means every port.
+#: TARGETSEL values `read_dpidr` tries before a plain line reset, the
+#: firmware's list (`MULTIDROP_TARGETS` in lib/src/poll.rs): RP2040 core 0.
+MULTIDROP_TARGETS = (0x0100_2927,)
+
 POLL_OFF = 0
 POLL_ON = 1
 POLL_REPORT = 2
@@ -499,9 +503,17 @@ class Dap:
     def read_dpidr(self) -> int:
         """Connect, switch the wire to SWD and read DPIDR, touching nothing
         past the DP: it answers on a board whose debug port is closed, where
-        `attach` fails."""
+        `attach` fails. Tries each of `MULTIDROP_TARGETS` first, then a plain
+        JTAG-to-SWD switch. The order matters on an RP2040: after a line reset
+        alone, writes can reach its Rescue DP, where `attach`'s power-up request
+        holds the whole chip in reset."""
         self.connect()
         self.transfer_configure()
+        for targetsel in MULTIDROP_TARGETS:
+            self.select_multidrop(targetsel)
+            x = self.transfer([(DP_R_DPIDR, None)])
+            if x.ok:
+                return x.words[0]
         self.jtag_to_swd()
         return self.dp_read(DP_R_DPIDR)
 
