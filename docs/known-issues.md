@@ -39,18 +39,10 @@ fixes for common set-up problems are in [troubleshooting.md](troubleshooting.md)
 
 ## Targets
 
-- **`probe-rs info` fails on a freshly power-cycled RP2040.** Fully unplugging and
-  reattaching the board makes probe-rs report protocol errors consistently until something
-  else has talked to the DP once, after which it works for the rest of the session. The
-  probe's side looks correct in isolation: from cold, a bare line reset and DPIDR read is
-  silent (expected: a cold DPv2 DP is deselected), and a full dormant wake and TARGETSEL
-  answers `ack=OK dpidr=0x0BC12477 parity=ok` on both cores. So the difference is in
-  probe-rs's own bring-up sequence; the next step is to compare the `DAP_SWJ_Sequence`
-  payloads it sends with that working sequence. Driving an already-selected DP dormant
-  does **not** reproduce the cold state (it comes back still selected), so only a real
-  power cycle shows it. The open-drain rise-time theory is ruled out: transfers embed 1↔0
-  transitions inside a single burst at 2 MHz and decode correctly every time. The
-  open-drain nRESET (below) is a possible cause, not yet shown to be it.
+- **`probe-rs info` may fail on a freshly power-cycled RP2040 with polling off.** A cold
+  RP2040's DPs are dormant, and probe-rs used to report protocol errors on one until
+  something else had woken it. With polling on, the poll wakes and selects core 0 first,
+  and a cold `probe-rs info` works. Not checked since with polling off.
 - **A target whose application sleeps deeply can go silent on SWD after a probe-rs
   session.** probe-rs clears `C_DEBUGEN` and powers the DP down on detach; an nRF54L15
   running one such application then stopped answering DPIDR for anywhere from under a

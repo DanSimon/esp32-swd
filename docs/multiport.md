@@ -19,7 +19,9 @@ Each board gets its own SWDIO wire, through a 100 Ω resistor from its `swdio` p
 `swdio_sense` pad straight on the line, or one pad doing both (`swdio_sense` equal to
 `swdio` in the table). Boards stay powered and wired while off the wire, so a running board
 (a BLE peer, say) is left alone. A port off the wire has its SWCLK held low, so a board with
-its own SWCLK sees no clock edges at all.
+its own SWCLK sees no clock edges at all. A switch moves SWCLK between SPI2 and the low
+GPIO without ever letting it float: a board that pulls SWCLK up, such as the RP2040, would
+otherwise see an edge, which with SWDIO high reads as a start bit and desyncs its DP.
 
 Each port's nRESET and enable pins are optional. A port without nRESET can only be reset
 over SWD, which is what probe-rs does by default, and answers `DAP_ResetTarget` with

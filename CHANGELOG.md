@@ -24,6 +24,12 @@ share one version.
   starts, so a slow clock can't run it into the probe's watchdog. Below 1 MHz this can cut
   a large retry count short.
 
+### Fixed
+
+- A multiport port switch no longer floats the SWCLK lines it moves. A board that pulls
+  SWCLK up, such as the RP2040, could see the float as a clock edge and lose sync with its
+  debug port, most often while other ports were busy.
+
 ## [0.3.0] - 2026-12-02
 
 First public release.

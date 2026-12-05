@@ -54,6 +54,8 @@
 // line with the clock running is indistinguishable from a start bit.
 
 use esp_hal::Blocking;
+#[cfg(all(probe, feature = "multiport"))]
+use esp_hal::gpio::OutputSignal;
 use esp_hal::gpio::{AnyPin, DriveMode, Flex, InputConfig, OutputConfig};
 use esp_hal::peripherals::SPI2;
 use esp_hal::spi::master::{Config, Spi};
@@ -610,15 +612,15 @@ impl SwdDriver {
 
     #[cfg(all(probe, feature = "multiport"))]
     /// First half of a port switch: release every pad of `from` that `to` doesn't have
-    /// in the same role. Releasing all of them before connecting any lets a pad change
-    /// role between rows.
+    /// in the same role, except its SWCLK, which stays driven low (`switch_swclk`).
+    /// Releasing all of them before connecting any lets a pad change role between rows.
     ///
     /// Only call with no transfer in flight (the DAP mutex is held, and `xfer_bits`
     /// blocks until its burst is done).
     pub fn release_lines(&mut self, from: &crate::config::Port, to: &crate::config::Port) {
         let moves = Moves::new(from, to);
         if moves.clock {
-            release(from.swclk);
+            switch_swclk(from.swclk, OutputSignal::GPIO);
         }
         if moves.data {
             release(from.swdio);
@@ -638,7 +640,7 @@ impl SwdDriver {
     pub fn connect_lines(&mut self, from: &crate::config::Port, to: &crate::config::Port) {
         let moves = Moves::new(from, to);
         if moves.clock {
-            connect_swclk(to.swclk);
+            switch_swclk(to.swclk, OutputSignal::FSPICLK);
         }
         if moves.data {
             connect_swdio(to.swdio, to.swdio_sense);
@@ -756,6 +758,34 @@ fn pad_high(n: u8) -> bool {
         gpio.in1().read().bits() >> (n - 32)
     };
     bits & 1 != 0
+}
+
+/// Move SWCLK pad `n`, a GPIO-matrix output, between SPI2's clock (`FSPICLK`) and its
+/// own GPIO_OUT bit held low (`GPIO`), by rewriting only its output select. FSPICLK idles
+/// low between bursts (SPI mode 0), so the pad is driven low throughout. Going through
+/// `Flex::new` instead floats it for about a microsecond, and a board that pulls SWCLK up
+/// (the RP2040) can see that as a clock edge: one with SWDIO high reads as a start bit
+/// and desyncs its DP. Only call it for a pad `connect_swclk` or `Ports::new` already
+/// made an output.
+#[cfg(all(probe, feature = "multiport"))]
+fn switch_swclk(n: u8, signal: OutputSignal) {
+    let gpio = esp_hal::peripherals::GPIO::regs();
+    let bit = 1 << (n % 32);
+    // SAFETY: write-1-to-set/clear registers touching only pad `n`'s bit, and its own
+    // output select; `n` is a `PORTS` SWCLK pad, which nothing else uses.
+    unsafe {
+        if n < 32 {
+            gpio.out_w1tc().write(|w| w.bits(bit));
+            gpio.enable_w1ts().write(|w| w.bits(bit));
+        } else {
+            gpio.out1_w1tc().write(|w| w.bits(bit));
+            gpio.enable1_w1ts().write(|w| w.bits(bit));
+        }
+        gpio.func_out_sel_cfg(n as usize).write(|w| {
+            w.out_sel().bits(signal as u16);
+            w.oen_sel().set_bit()
+        });
+    }
 }
 
 /// Connect SPI2's clock to pad `n`: push-pull, idling low (SPI mode 0).

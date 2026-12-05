@@ -71,7 +71,8 @@ selects the multidrop parts it knows. The host session is unaffected. See
 
 ## `probe-rs info` fails on a freshly powered RP2040
 
-A known issue that clears once anything has talked to the DP: run the command again. See
+Probably polling is off on that port: turn it on (`uv run swdprobe poll on`), or run the
+command again, which works once anything has woken the DP. See
 [known-issues.md](known-issues.md#targets).
 
 ## A target goes silent for a while after probe-rs detaches
