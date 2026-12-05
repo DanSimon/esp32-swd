@@ -12,7 +12,9 @@ standalone crate with its own toolchain file, outside the firmware's workspace a
 
 ## Running one
 
-With [probe-rs](https://probe.rs) installed, from the program's directory:
+With [probe-rs](https://probe.rs) installed, from the program's directory, and the probe
+selected by its USB ID, `1209:0001` (a shared test PID, for private testing only: see
+[docs/cmsis-dap.md](../docs/cmsis-dap.md#usb-identity)):
 
 ```bash
 PROBE_RS_PROBE=1209:0001:<serial> cargo run --release
