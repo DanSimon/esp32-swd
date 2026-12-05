@@ -16,6 +16,8 @@ share one version.
   2 MHz when the session ends.
 - The background poll finds an RP2040: when no DP answers, it wakes the SWD multidrop bus
   and selects core 0, so the status LED and `DAP_Vendor3` see a freshly powered RP2040.
+- Blinky test programs for the nRF52840, nRF52833, nRF54L15 and STM32G030 in `testbins/`,
+  alongside the RP2040 one.
 
 ### Changed
 

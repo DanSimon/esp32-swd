@@ -38,6 +38,17 @@ uv run pytest --clock-sweep -rP              # a complete run, sweep included
 uv run pytest --clock-sweep -rP -k clock_sweep  # the sweep alone (not recorded)
 ```
 
+### Testbins
+
+`test_testbins.py` runs each program in [`testbins/`](../testbins) on its boards and checks
+its RTT log, and skips unless the run asks for it. It needs `cargo` and `rustup` (which
+installs each program's target on its first build), and adds about 45 s per rig:
+
+```bash
+uv run pytest --testbins            # a complete run, testbins included
+uv run pytest --testbins -m testbins  # the testbins alone (not recorded)
+```
+
 ### Probes and rigs
 
 - The hardware comes from the machine's probectl bench inventory
@@ -218,8 +229,13 @@ at all.
   with polling off, `swdprobe current --json`), including a bootloader round trip (marker
   `slow`, needs `espflash`) after which every port is polled exactly when `DAP_Vendor3`
   bit 0 says the build polls from boot.
+- **`test_testbins.py`** (marker `testbins`, only with `--testbins`): each port whose chip a program in
+  [`testbins/`](../testbins) targets gets that program, built with `cargo build --release`
+  (once a session), downloaded and reset; `probe-rs attach` then has to show its RTT boot
+  line and the LED going on and off within 30 s. The boards are put back in the known state
+  afterwards, which costs another `WATCHDOG_OUTLAST_S` wait.
 - **Markers:** `reads`, `usb`, `ports`, `status`, `polling`, `protocol`, `clock`, `nreset`,
-  `client`, `current`, `concurrency`, `probe_rs`, `slow`.
+  `client`, `current`, `concurrency`, `probe_rs`, `testbins`, `slow`.
 
 ## LED check
 

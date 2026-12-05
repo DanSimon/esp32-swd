@@ -1,5 +1,3 @@
-# Build for the RP2040's Cortex-M0+, link with cortex-m-rt's script, and run through probe-rs
-# (pick the probe with --probe or PROBE_RS_PROBE).
 [build]
 target = "thumbv6m-none-eabi"
 
