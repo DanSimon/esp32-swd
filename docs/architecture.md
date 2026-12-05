@@ -68,9 +68,9 @@ share the wire.
   port with polling off (the per-port flags in `Ports`, switched by `DAP_Vendor5`; all on at
   boot with the `poll` feature, all off without), and a port while its host has a DAP
   session active (`DAP_Connect` to `DAP_Disconnect`), so its TARGETSEL can't switch a
-  multidrop DP such as the RP2040's away from the one the host selected. After each pass it sets every port's LED state: with
-  polling on, green for a present target and red otherwise; with it off, green during a
-  session and off otherwise.
+  multidrop DP such as the RP2040's away from the one the host selected. After each pass
+  it sets every port's LED state: with polling on, green for a present target and red
+  otherwise; with it off, green during a session and off otherwise.
 - **LED** (`neopixel` feature): renders each port's status on the onboard WS2812 and, on
   multiport builds, the per-port strip.
 - **Port button** (`multiport-lines`): cycles the selected port.

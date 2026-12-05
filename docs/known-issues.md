@@ -40,9 +40,10 @@ fixes for common set-up problems are in [troubleshooting.md](troubleshooting.md)
 ## Targets
 
 - **`probe-rs info` may fail on a freshly power-cycled RP2040 with polling off.** A cold
-  RP2040's DPs are dormant, and probe-rs used to report protocol errors on one until
-  something else had woken it. With polling on, the poll wakes and selects core 0 first,
-  and a cold `probe-rs info` works. Not checked since with polling off.
+  RP2040's DPs are dormant, and on firmware 0.3.0, whose poll doesn't wake them, probe-rs
+  reported protocol errors on one until something else had woken it. With polling on, the
+  poll wakes and selects core 0 first, and a cold `probe-rs info` works. With polling off
+  it hasn't been checked on the current firmware.
 - **A target whose application sleeps deeply can go silent on SWD after a probe-rs
   session.** probe-rs clears `C_DEBUGEN` and powers the DP down on detach; an nRF54L15
   running one such application then stopped answering DPIDR for anywhere from under a
