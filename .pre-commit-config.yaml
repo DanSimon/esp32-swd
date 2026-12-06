@@ -1,6 +1,7 @@
-# The fast checks, run on each commit: rustfmt for the firmware and testbins/ crates, and ruff
-# and mypy (as pinned in uv.lock) for tools/ and hwtests/. The slower checks run in CI and are
-# listed in CONTRIBUTING.md. Install with `uv run pre-commit install`.
+# The fast checks, run on each commit: rustfmt for the firmware and each testbins/ crate (a hook
+# each: a new crate adds its own), and ruff and mypy (as pinned in uv.lock) for tools/ and
+# hwtests/. The slower checks run in CI and are listed in CONTRIBUTING.md. Install with
+# `uv run pre-commit install`.
 repos:
   - repo: local
     hooks:
@@ -10,12 +11,40 @@ repos:
         language: system
         types: [rust]
         pass_filenames: false   # checks the whole workspace: lib, bin and current-monitor
-      - id: cargo-fmt-testbins
-        name: cargo fmt (testbins)
+      - id: cargo-fmt-rp2040-blinky
+        name: cargo fmt (testbins/rp2040-blinky)
         entry: cargo fmt --check --manifest-path testbins/rp2040-blinky/Cargo.toml
         language: system
         types: [rust]
         files: ^testbins/rp2040-blinky/
+        pass_filenames: false   # a workspace of its own, outside the firmware's
+      - id: cargo-fmt-nrf52840-blinky
+        name: cargo fmt (testbins/nrf52840-blinky)
+        entry: cargo fmt --check --manifest-path testbins/nrf52840-blinky/Cargo.toml
+        language: system
+        types: [rust]
+        files: ^testbins/nrf52840-blinky/
+        pass_filenames: false   # a workspace of its own, outside the firmware's
+      - id: cargo-fmt-nrf52833-blinky
+        name: cargo fmt (testbins/nrf52833-blinky)
+        entry: cargo fmt --check --manifest-path testbins/nrf52833-blinky/Cargo.toml
+        language: system
+        types: [rust]
+        files: ^testbins/nrf52833-blinky/
+        pass_filenames: false   # a workspace of its own, outside the firmware's
+      - id: cargo-fmt-nrf54l15-blinky
+        name: cargo fmt (testbins/nrf54l15-blinky)
+        entry: cargo fmt --check --manifest-path testbins/nrf54l15-blinky/Cargo.toml
+        language: system
+        types: [rust]
+        files: ^testbins/nrf54l15-blinky/
+        pass_filenames: false   # a workspace of its own, outside the firmware's
+      - id: cargo-fmt-stm32g030-blinky
+        name: cargo fmt (testbins/stm32g030-blinky)
+        entry: cargo fmt --check --manifest-path testbins/stm32g030-blinky/Cargo.toml
+        language: system
+        types: [rust]
+        files: ^testbins/stm32g030-blinky/
         pass_filenames: false   # a workspace of its own, outside the firmware's
       - id: ruff
         name: ruff

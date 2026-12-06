@@ -52,6 +52,7 @@ markers = [
     "current: the current monitor's readings",
     "clock: DAP_SWJ_Clock and the SWD clock",
     "probe_rs: runs probe-rs",
+    "testbins: builds, flashes and runs the testbins/ programs (needs cargo)",
     "slow: reboots the probe (needs espflash)",
 ]
 # pyusb's ctypes structures, on Python 3.14.

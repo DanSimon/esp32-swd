@@ -1,0 +1,17 @@
+[package]
+name         = "nrf52840-blinky"
+version      = "0.1.0"
+edition      = "2024"
+license      = "MIT OR Apache-2.0"
+publish      = false
+
+[workspace]
+
+[dependencies]
+cortex-m     = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt  = "0.7"
+rtt-target   = "0.6"
+
+[profile.release]
+debug = 2
+lto   = true
