@@ -99,6 +99,8 @@ what each check covers.
 - Each source file starts with a one- or two-sentence summary of what it holds (in Rust,
   a `//!` doc comment). Each public item has a doc comment; a small private helper may go
   without one.
+- The programs in `testbins/` are the exception: they carry only comments that describe
+  registers, with no file summary.
 - One home per fact: explain a mechanism once, at the code that has the constraint or in
   `docs/`, and point to it from everywhere else ("see docs/swd-driver.md").
 - Docstrings give the contract, not the steps: what it returns or guarantees and what it
