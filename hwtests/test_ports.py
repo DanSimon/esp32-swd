@@ -207,8 +207,8 @@ def mark_for_reset(p: dap.Dap) -> tuple[int, int] | None:
     """Mark the first disabled, implemented IRQ with a priority it doesn't have.
 
     Only a system reset removes the mark (it clears the priority; booting firmware may set
-    its own), and the IRQ is disabled so the core never sees it. Return (irq, mark), or None if no IRQ
-    in 0..31 qualifies."""
+    its own), and the IRQ is disabled so the core never sees it. Return (irq, mark), or None
+    if no IRQ in 0..31 qualifies."""
     enabled = p.read_word(dap.NVIC_ISER0)
     for irq in range(32):
         if enabled >> irq & 1:
