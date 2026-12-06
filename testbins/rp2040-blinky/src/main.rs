@@ -10,8 +10,8 @@ use cortex_m_rt::entry;
 
 /// The LED's GPIO: 25 on a Pico. Clones vary.
 const LED: u32 = 25;
-/// `asm::delay` cycles per half period: about half a second on the ring oscillator, by
-/// timing the LED on a board (the oscillator's speed varies from chip to chip).
+/// `asm::delay` cycles per half period: about half a second on the ring oscillator, whose
+/// speed varies from chip to chip.
 const HALF_PERIOD_CYCLES: u32 = 750_000;
 
 /// RESETS: a block's bit set in RESET holds it in reset; RESET_DONE shows it's out.

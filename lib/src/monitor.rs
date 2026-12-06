@@ -1,6 +1,5 @@
-//! The current monitor's latest reading, shared between the binary's monitor task
-//! (which publishes each result) and the `DAP_Vendor4` command (which reports it).
-//! Without the `current-monitor` feature nothing publishes, and the snapshot always
+//! The current monitor's latest reading, published by the binary's monitor task and
+//! reported by `DAP_Vendor4`. Without the `current-monitor` feature the snapshot always
 //! says the build has no monitor.
 
 #[cfg(feature = "current-monitor")]
@@ -55,8 +54,8 @@ static STATE: Mutex<RefCell<State>> = Mutex::new(RefCell::new(State {
     count: 0,
 }));
 
-/// Record the monitor's latest result: `Some` after a good reading, `None` when the
-/// chip is missing or a read failed (the last reading is then withdrawn).
+/// Records the monitor's latest result: `Some` after a good reading, `None` when the
+/// chip is missing or a read failed, which withdraws the last reading.
 #[cfg(feature = "current-monitor")]
 pub fn publish(reading: Option<Reading>) {
     let now = Instant::now();
@@ -72,7 +71,7 @@ pub fn publish(reading: Option<Reading>) {
     });
 }
 
-/// The monitor's state right now. Never touches the I²C bus.
+/// Returns the monitor's state now. Never touches the I²C bus.
 pub fn snapshot() -> Snapshot {
     #[cfg(feature = "current-monitor")]
     {

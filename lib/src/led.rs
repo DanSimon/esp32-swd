@@ -1,8 +1,7 @@
 //! Probe status LEDs: the onboard Neopixel and, on multiport builds, a WS2812 strip with
-//! one LED per port. The state-tracking API (`ProbeState`, `set_state`, `note_transfer`)
-//! is always compiled and has no hardware dependency, so the DAP command handlers can
-//! call it unconditionally; the rendering (`led_task`, `bootloader_blink`) is compiled
-//! only under the `neopixel` feature.
+//! one LED per port. The state API (`ProbeState`, `set_state`, `note_transfer`) is in
+//! every build, so callers needn't check for the LED; the rendering (`led_task`,
+//! `bootloader_blink`) needs the `neopixel` feature.
 
 use core::cell::RefCell;
 
@@ -57,8 +56,8 @@ struct Slots {
 }
 
 impl Slots {
-    /// Every port `Idle`, or `Off` in a probe build whose polling starts off; lines
-    /// mode starts with only port 0 selected, the rest `Off`.
+    /// Starts every port `Idle`, or `Off` in a probe build whose polling starts off. In
+    /// lines mode only port 0, the selected one, starts that way; the rest are `Off`.
     const fn new() -> Self {
         let first = if cfg!(all(probe, not(feature = "poll"))) {
             ProbeState::Off
@@ -82,9 +81,8 @@ impl Slots {
 
 static SLOTS_STATE: Mutex<RefCell<Slots>> = Mutex::new(RefCell::new(Slots::new()));
 
-// Ticks (of the 50 ms `led_task` interval) to keep blinking white after the last
-// transfer command. One tick is enough: host traffic re-arms the latch far faster
-// than it decays, so the LED blinks continuously for as long as transfers flow.
+/// `led_task` ticks to keep blinking white after the last transfer command. One is
+/// enough: host traffic re-arms the latch far faster than it decays.
 const TRANSFER_LATCH_TICKS: u8 = 1;
 
 #[cfg(feature = "neopixel")]
@@ -98,7 +96,7 @@ const PURPLE: RGB8 = RGB8 { r: 16, g: 0, b: 16 };
 #[cfg(feature = "neopixel")]
 const OFF: RGB8 = RGB8 { r: 0, g: 0, b: 0 };
 
-/// Set `port`'s state. Anything but `Connected` also stops its transfer blink.
+/// Sets `port`'s state. Anything but `Connected` also stops its transfer blink.
 pub fn set_state(port: usize, state: ProbeState) {
     critical_section::with(|cs| {
         let mut slots = SLOTS_STATE.borrow_ref_mut(cs);
@@ -109,7 +107,8 @@ pub fn set_state(port: usize, state: ProbeState) {
     });
 }
 
-/// Call whenever a DAP_Transfer or DAP_TransferBlock command runs on `port`.
+/// Starts `port`'s transfer blink. Call it whenever a `DAP_Transfer` or
+/// `DAP_TransferBlock` command runs on `port`.
 pub fn note_transfer(port: usize) {
     critical_section::with(|cs| {
         SLOTS_STATE.borrow_ref_mut(cs).latch[port] = TRANSFER_LATCH_TICKS;
@@ -153,7 +152,7 @@ impl<'a> Leds<'a> {
         Self { onboard, strip }
     }
 
-    /// Show `onboard` on the onboard LED and `ports` on the strip, if there is one.
+    /// Shows `onboard` on the onboard LED and `ports` on the strip, if there is one.
     fn show(&mut self, onboard: RGB8, ports: &[RGB8; SLOTS]) {
         self.onboard.write([onboard]).ok();
         if let Some(strip) = &mut self.strip {
@@ -162,7 +161,7 @@ impl<'a> Leds<'a> {
     }
 }
 
-/// The color for `state`, advancing `blink_on`, the LED's blink phase. A blink
+/// Returns the color for `state`, advancing `blink_on`, the LED's blink phase. A blink
 /// starts from "on" each time transfers start.
 #[cfg(feature = "neopixel")]
 fn color(state: ProbeState, latched: bool, blink_on: &mut bool) -> RGB8 {
@@ -178,9 +177,8 @@ fn color(state: ProbeState, latched: bool, blink_on: &mut bool) -> RGB8 {
     }
 }
 
-/// Render the probe status to the LEDs every 50 ms; runs forever. Each strip LED
-/// shows its port. The onboard LED sums them up: green while any port is green
-/// (blinking on any port's transfers), else red while any is red, else off.
+/// Renders the probe status to the LEDs every 50 ms, forever. Each strip LED shows its
+/// port, and the onboard LED sums them up (see docs/multiport.md#per-port-leds).
 #[cfg(feature = "neopixel")]
 pub async fn led_task(rmt: peripherals::RMT<'static>) {
     let mut onboard_buf = [PulseCode::end_marker(); ONBOARD_BUF];
@@ -217,7 +215,7 @@ pub async fn led_task(rmt: peripherals::RMT<'static>) {
     }
 }
 
-/// Blink every LED purple while the probe is in update mode; runs forever.
+/// Blinks every LED purple, forever, while the probe is in update mode.
 #[cfg(feature = "neopixel")]
 pub async fn bootloader_blink(rmt: peripherals::RMT<'static>) -> ! {
     let mut onboard_buf = [PulseCode::end_marker(); ONBOARD_BUF];

@@ -1,8 +1,7 @@
-"""The polling switch (DAP_Vendor5), raw through dap.py: what the command
-changes and refuses, that a port with polling off reads unknown and that the
-probe leaves its wire alone, and that the setting outlasts host sessions, USB
-resets and port switches. The rig turns polling on everywhere before each
-test, so each test starts from every port polled."""
+"""Tests the polling switch, DAP_Vendor5, raw through dap.py.
+
+The rig turns polling on everywhere before each test, so each test starts with every port
+polled."""
 
 import time
 from collections.abc import Iterator
@@ -15,7 +14,7 @@ from .rigs import Bench
 
 pytestmark = pytest.mark.polling
 
-# Long enough for several polls, which run every 100 ms.
+# Long enough for several polls (see docs/vendor-commands.md for their interval).
 SETTLE_S = 2.0
 # How long a port with polling off is watched for a reading other than unknown.
 WATCH_S = 1.0
@@ -26,12 +25,12 @@ BAD_ACTION = 3
 
 
 def every(bench: Bench) -> int:
-    """The mask with a bit for each of the bench's ports."""
+    """Return the polling mask with every port's bit set."""
     return (1 << len(bench.ports)) - 1
 
 
 def wait_for_target(p: dap.Dap, state: int, timeout: float = SETTLE_S) -> dap.Status | None:
-    """Poll DAP_Vendor3 until the target reads `state`; None if it never does."""
+    """Return the first DAP_Vendor3 status whose target reads `state`, or None on timeout."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         status = p.status()
@@ -42,7 +41,7 @@ def wait_for_target(p: dap.Dap, state: int, timeout: float = SETTLE_S) -> dap.St
 
 
 def targets_seen(p: dap.Dap, secs: float) -> list[int]:
-    """The target states DAP_Vendor3 reports over `secs`."""
+    """Return the target states DAP_Vendor3 reports over `secs`."""
     seen = []
     deadline = time.monotonic() + secs
     while time.monotonic() < deadline:
@@ -53,8 +52,7 @@ def targets_seen(p: dap.Dap, secs: float) -> list[int]:
 
 @contextmanager
 def polling_off(p: dap.Dap, port: int) -> Iterator[None]:
-    """Polling off for `port` for the block, sent through `p`, and on again
-    after it, pass or fail."""
+    """Turn polling off for `port` through `p` for the block, and back on however it ends."""
     p.polling(port, dap.POLL_OFF)
     try:
         yield
@@ -63,9 +61,8 @@ def polling_off(p: dap.Dap, port: int) -> Iterator[None]:
 
 
 def test_command(probe: Bench) -> None:
-    """Off and on for one port change only its bit, the every-port value
-    changes them all, and no bit past the last port is ever set. A port past
-    the last one and an unknown action are refused and change nothing."""
+    """Off and on change only their port's bit, the every-port value changes them all, and a
+    port past the last or an unknown action is refused and changes nothing."""
     full = every(probe)
     count = len(probe.ports)
     with probe.dap() as p:
@@ -96,9 +93,8 @@ def test_command(probe: Bench) -> None:
 
 
 def test_switch_through_another_interface(multiprobe_probe: Bench) -> None:
-    """On a multiprobe build, a port's polling is switched through another
-    port's interface while a session holds the port's own, and the port's own
-    interface reads it back."""
+    """On multiprobe, another port's interface can switch a port's polling while a session
+    holds the port's own interface, which reads the change back."""
     bench = multiprobe_probe
     full = every(bench)
     for port in bench.ports:
@@ -112,10 +108,8 @@ def test_switch_through_another_interface(multiprobe_probe: Bench) -> None:
 
 
 def test_off_stops_reports(probe: Bench) -> None:
-    """On each port, after polling goes off the target reads unknown at once
-    and for a second after, while the other ports of a multiprobe build keep
-    reading present. After it goes on again, the port reads present with its
-    DPIDR."""
+    """With polling off a port's target reads unknown at once and stays so, while other
+    multiprobe ports still read present; with it back on, the port reads present again."""
     for port in probe.ports:
         what = f"port {port.index}"
         with probe.dap(port.index) as p:
@@ -141,12 +135,10 @@ def test_off_stops_reports(probe: Bench) -> None:
 
 
 def test_wire_quiet(probe: Bench) -> None:
-    """On each port whose DP locks out after a bad-parity request: with
-    polling off, a DP locked out before `DAP_Disconnect` still doesn't answer
-    a second later, since nothing sent it a line reset. With polling on, the
-    same steps find it answering: the poll task's line reset brought it back,
-    which shows the test sees a poll. Skips when no board locks out (a DPv1
-    DP, such as the nRF52's)."""
+    """With polling off the probe leaves the wire alone: a locked-out DP stays silent after
+    `DAP_Disconnect`. With polling on it answers, which shows the test can see a poll.
+
+    Skips when no board's DP locks out after a bad-parity request."""
     checked = 0
     for port in probe.ports:
         what = f"port {port.index}"
@@ -181,9 +173,8 @@ def test_wire_quiet(probe: Bench) -> None:
 
 
 def test_outlasts_sessions(probe: Bench) -> None:
-    """On each port with polling off, an attach and a block read still work,
-    and polling stays off after `DAP_Disconnect` and after a USB port reset,
-    the target reading unknown throughout."""
+    """Polling off outlasts an attach, a block read, `DAP_Disconnect` and a USB port reset, the
+    target reading unknown throughout."""
     full = every(probe)
     for port in probe.ports:
         what = f"port {port.index}"
@@ -204,9 +195,8 @@ def test_outlasts_sessions(probe: Bench) -> None:
 
 @pytest.mark.ports
 def test_outlasts_port_switch(lines_probe: Bench) -> None:
-    """In lines mode, a port with polling off stays off when another port is
-    selected and it is selected again, while a port with polling on reads
-    present when selected."""
+    """In lines mode, polling off outlasts a switch to another port and back, while the other,
+    polled port reads present."""
     bench = lines_probe
     full = every(bench)
     with bench.dap() as p:

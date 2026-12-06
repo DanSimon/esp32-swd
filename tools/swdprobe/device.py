@@ -26,19 +26,16 @@ from .errors import (
 )
 from .protocol import check_echo
 
-# The USB IDs of a probe in CMSIS-DAP mode: pid.codes' shared test PID, 1209:0001. It is for
-# private testing only: it is not unique, so other test devices may use it too, and it must not
-# be used on any device that is redistributed, sold or manufactured (such a device needs its own
-# VID/PID, here and in the firmware's lib/src/usb.rs).
+# The probe's IDs in CMSIS-DAP mode: pid.codes' shared test PID, for private testing only. See
+# docs/cmsis-dap.md#usb-identity for where else they're set.
 USB_VID = 0x1209
 USB_PID = 0x0001
-# In update mode the probe's PHY is switched to the chip's built-in USB-Serial-JTAG, which
-# enumerates with Espressif's own IDs. Any ESP32-S3 in that mode looks the same.
+# The chip's ROM USB-Serial-JTAG device, which the probe becomes in update mode. Any ESP32-S3 in
+# that mode looks the same.
 UPDATE_VID = 0x303A
 UPDATE_PID = 0x1001
 
-# 1209:0001 alone doesn't identify this firmware: any test device may use the shared PID, so a
-# probe is also matched on its manufacturer string.
+# Other test devices share 1209:0001, so a probe is also matched on its manufacturer string.
 MANUFACTURER = "esp32-swd"
 
 # The CMSIS-DAP v2 bulk interfaces: interface n has endpoints n+1 OUT and 0x81+n IN. Only a
@@ -46,13 +43,13 @@ MANUFACTURER = "esp32-swd"
 EP_OUT = 0x01
 EP_IN = 0x81
 INTERFACE = 0
-# DAP_Info 0xFF reports 512, and a response that size ends with no zero-length packet, so
-# read exactly that much: a longer read would wait for one.
+# One packet (`DAP_Info` 0xFF). A 512-byte response ends with no zero-length packet, so a
+# longer read would wait for one.
 READ_LEN = 512
 # How long a command may take, and how long to look for leftover responses.
 TIMEOUT_MS = 2000
 DRAIN_TIMEOUT_MS = 20
-# What `Session._resync` sends (DAP_Info, vendor name: short and harmless), and how long it
+# What `Session._resync` sends (DAP_Info vendor name: short and harmless), and how long it
 # waits for the reply.
 RESYNC_REQUEST = bytes([0x00, 0x01])
 RESYNC_TIMEOUT_MS = 200
@@ -79,7 +76,7 @@ class UpdateDevice:
 
 
 def _find_all(vid: int, pid: int) -> list[Any]:
-    """The USB devices with these IDs."""
+    """Return the USB devices with these IDs."""
     try:
         return list(usb.core.find(find_all=True, idVendor=vid, idProduct=pid))
     except usb.core.NoBackendError as e:
@@ -87,17 +84,16 @@ def _find_all(vid: int, pid: int) -> list[Any]:
 
 
 def _usb_path(dev: Any) -> str:
-    """Where the device is plugged in, such as `6-2.1`, as sysfs names it."""
+    """Return where the device is plugged in, as sysfs names it, such as `6-2.1`."""
     ports = ".".join(str(p) for p in dev.port_numbers or ())
     return f"{dev.bus}-{ports}"
 
 
 def _read_strings(dev: Any) -> tuple[str | None, str | None] | None:
-    """The device's (manufacturer, serial), or None if it left the bus while being read.
+    """Return the device's (manufacturer, serial), or None if it left the bus while being read.
 
-    pyusb raises a `ValueError` about langid when it can't read string descriptors, which on
-    Linux nearly always means a permissions problem. Passing that off as "no such strings"
-    would make a missing udev rule look like "no probes".
+    Raises `ProbeAccessDenied` when pyusb can't read the strings: its langid `ValueError` on
+    Linux nearly always means a missing udev rule, which must not look like "no probes".
     """
     try:
         return dev.manufacturer, dev.serial_number
@@ -110,9 +106,11 @@ def _read_strings(dev: Any) -> tuple[str | None, str | None] | None:
 
 
 def _interface_count(dev: Any) -> int:
-    """How many CMSIS-DAP interfaces the device has, from its cached configuration descriptor
-    (no USB traffic). Every interface this firmware has is one, so it's the descriptor's
-    interface count; 1 if the descriptor can't be read."""
+    """Return how many CMSIS-DAP interfaces the device has, or 1 if its descriptor can't be read.
+
+    Reads the cached configuration descriptor (no USB traffic); every interface this firmware
+    has is a CMSIS-DAP one.
+    """
     try:
         return max(1, int(dev[0].bNumInterfaces))
     except (usb.core.USBError, IndexError, ValueError):
@@ -121,8 +119,8 @@ def _interface_count(dev: Any) -> int:
 
 @dataclass(frozen=True)
 class ProbeDevice:
-    """A probe on the bus, from its descriptors alone: its serial, where it's plugged in, and
-    how many CMSIS-DAP interfaces it has (one per port on a `multiprobe` build, else 1)."""
+    """A probe on the bus, as its descriptors describe it. `interfaces` is one per port on a
+    `multiprobe` build, else 1."""
 
     serial: str
     usb_path: str
@@ -130,7 +128,7 @@ class ProbeDevice:
 
 
 def list_probe_devices() -> list[ProbeDevice]:
-    """Each probe running this firmware in CMSIS-DAP mode."""
+    """Return each probe on the bus running this firmware in CMSIS-DAP mode."""
     found = []
     for dev in _find_all(USB_VID, USB_PID):
         strings = _read_strings(dev)
@@ -141,19 +139,19 @@ def list_probe_devices() -> list[ProbeDevice]:
 
 
 def _tty_for(dev: Any) -> str | None:
-    """The serial port Linux gave the device's first interface, or None (best-effort)."""
+    """Return the tty Linux bound to the device's first interface, or None."""
     for path in glob.glob(f"/sys/bus/usb/devices/{_usb_path(dev)}:1.0/tty/*"):
         return "/dev/" + os.path.basename(path)
     return None
 
 
 def normalize_serial(serial: str) -> str:
-    """A USB-Serial-JTAG serial in a probe's form: `F4:12:FA:E0:43:A8` to `F412FAE043A8`."""
+    """Return a USB-Serial-JTAG serial in a probe's form: `F4:12:FA:E0:43:A8` to `F412FAE043A8`."""
     return serial.replace(":", "").upper()
 
 
 def list_update_devices() -> list[UpdateDevice]:
-    """The USB-Serial-JTAG devices on the bus."""
+    """Return the USB-Serial-JTAG devices on the bus."""
     found = []
     for dev in _find_all(UPDATE_VID, UPDATE_PID):
         strings = _read_strings(dev)
@@ -166,7 +164,8 @@ def list_update_devices() -> list[UpdateDevice]:
 class Session:
     """A probe with one of its CMSIS-DAP interfaces claimed: the first of `interfaces` that no
     other client holds. Never calls `set_configuration()`: on a configured probe that resets the
-    host's bulk data toggles, which only recent firmware follows."""
+    host's bulk data toggles, and firmware that doesn't reset its own to match then stays out
+    of step (see docs/cmsis-dap.md#usb-framing)."""
 
     def __init__(self, serial: str, path: str, interfaces: Sequence[int] = (INTERFACE,)) -> None:
         """Name the probe by serial and USB path; nothing is claimed until `open()`."""
@@ -202,7 +201,7 @@ class Session:
         usb.util.dispose_resources(self.dev)
 
     def _find(self) -> Any:
-        """The USB device of this probe."""
+        """Return this probe's USB device, or raise `ProbeNotFound`."""
         for dev in _find_all(USB_VID, USB_PID):
             if _usb_path(dev) != self.path:
                 continue
@@ -235,7 +234,8 @@ class Session:
             time.sleep(CLAIM_POLL_S)
 
     def _what(self) -> str:
-        """The probe, and the interface(s) this session may claim when it isn't just 0."""
+        """Return the probe's name for errors, with the interfaces this session may claim
+        unless that's just 0."""
         if self.interfaces == (INTERFACE,):
             return f"probe {self.serial}"
         if len(self.interfaces) == 1:
@@ -281,10 +281,10 @@ class Session:
         self._drain()
 
     def _recover(self) -> None:
-        """Recover from a timed-out request. A `multiprobe` probe has every build's toggle
-        fix, and a bus reset there would end every other interface's session, so it only
-        resyncs this interface. A one-interface probe may be old firmware whose toggles a
-        repeat SET_CONFIGURATION desynced, which only a bus reset fixes."""
+        """Recover from a timed-out request. A one-interface probe gets a bus reset, the only
+        fix for firmware whose toggles a repeat SET_CONFIGURATION desynced. A `multiprobe` probe
+        always resets its toggles, and a bus reset would end every other interface's session,
+        so it only resyncs this interface."""
         if _interface_count(self.dev) > 1:
             self._resync()
         else:
@@ -307,8 +307,8 @@ class Session:
         return response
 
     def command_rebooting(self, request: bytes) -> bytes | None:
-        """`command` for a request that reboots the probe. Returns None if no response came:
-        a probe that resets promptly may never deliver one, so only what appears on the bus
+        """Run `command` for a request that reboots the probe, returning None if no response
+        came. A probe that resets promptly may never send one, so only what appears on the bus
         afterwards tells whether it worked."""
         try:
             return self.command(request)

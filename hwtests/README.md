@@ -83,6 +83,8 @@ uv run pytest --clock-sweep -rP -k clock_sweep  # the sweep alone (not recorded)
   each TARGETSEL in `MULTIDROP_TARGETS` (the RP2040's core 0), and only then a plain
   JTAG-to-SWD switch. After a line reset alone, an RP2040's writes can reach its Rescue DP,
   where a power-up request holds the chip in reset.
+- `S_HALT` can follow a halt request by a few DHCSR reads (on the nRF54L15's Cortex-M33,
+  for one), so `Dap.halt` polls for it.
 - The RAM word the tests overwrite is `0x20000000` on every board (`DEFAULT_RAM` in
   `rigs.py`).
 
@@ -141,9 +143,8 @@ at all.
 - **`dap.py`**: a minimal CMSIS-DAP v2 host over pyusb, opened by serial and interface
   (`iface=`, the port on `multiprobe`). The raw tests use it rather than probe-rs so every
   ACK is counted with no host-side retries hiding it. It sends each request as one bulk
-  transfer of its exact length, as probe-rs does, and reads responses 512 bytes at a time,
-  the packet size the probe reports (a longer read would wait for a ZLP that a full packet
-  doesn't get).
+  transfer of its exact length, as probe-rs does, and reads responses one 512-byte packet
+  at a time (see [USB framing](../docs/cmsis-dap.md#usb-framing)).
 - **`chips.py`**: what a chip needs before the suite can test it: the boot block ahead of
   the image (the RP2040's stage 2, with its CRC), and so where the image starts.
 - **`test_protocol.py`**: how the probe answers requests CMSIS-DAP pins down. `DAP_Transfer`
@@ -212,7 +213,9 @@ at all.
 - **`test_current.py`**: `DAP_Vendor4` on every build (no monitor exactly when
   `DAP_Vendor3` bit 1 is clear); on a probe whose monitor is reading (a build with an INA
   chip feature), that readings are fresh and plausible and that port 0's board draws a
-  different current halted than running (`C_DEBUGEN` set for both).
+  different current halted than running (`C_DEBUGEN` set for both). Its 0.1 mA margin is
+  about half the gap on an nRF54L15 board: 2.989 mA running, 2.792 mA halted, each with a
+  standard deviation under 0.005 mA over 20 readings.
 - **`test_client.py`**: `swdprobe` against the real probe (per-port status and selectors on
   `multiprobe`, `polling()` and `set_polling()`, `wait_for_target` failing at once on a port
   with polling off, `swdprobe current --json`), including a bootloader round trip (marker

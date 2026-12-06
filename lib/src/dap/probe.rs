@@ -33,7 +33,7 @@ pub struct Wire {
 }
 
 impl Wire {
-    /// The port on the wire now.
+    /// Returns the port on the wire.
     pub fn port(&self) -> usize {
         self.ports.selected()
     }
@@ -73,9 +73,9 @@ impl PortSession {
         }
     }
 
-    /// End the host's session, with `swd` routed to its port: release nRESET, mark it
-    /// closed and put its settings back to their defaults, so neither a held reset nor
-    /// a setting outlives the host. The poll task's view of the target is kept.
+    /// Ends the host's session, with `swd` routed to its port, so neither a held reset nor
+    /// a setting outlives the host: releases nRESET and restores the defaults. Keeps the
+    /// poll task's view of the target.
     pub fn end(&mut self, swd: &mut SwdDriver) {
         swd.reset_deassert();
         self.connected = false;
@@ -96,7 +96,7 @@ pub struct Probe {
 }
 
 impl Probe {
-    /// Wrap `swd`, built on no pads, and connect it to port 0.
+    /// Wraps `swd`, built on no pads, and connects it to port 0.
     pub fn new(mut swd: SwdDriver, serial: &'static str) -> Self {
         let ports = crate::port::Ports::new(&mut swd);
         Self {
@@ -109,8 +109,8 @@ impl Probe {
         }
     }
 
-    /// The port session `i` talks to: its own in `multiprobe`, else whichever is on the
-    /// wire.
+    /// Returns the port session `i` talks to: its own in `multiprobe`, else whichever is
+    /// on the wire.
     pub fn session_port(&self, i: usize) -> usize {
         #[cfg(feature = "multiprobe")]
         return i;
@@ -121,9 +121,8 @@ impl Probe {
         }
     }
 
-    /// Session `i` and the wire, set up for it: in `multiprobe` the wire is routed to
-    /// port `i`, and the driver gets the session's `DAP_SWD_Configure` settings and
-    /// clock.
+    /// Returns session `i` and the wire set up for it: routed to port `i` in `multiprobe`,
+    /// with the session's `DAP_SWD_Configure` settings and clock applied.
     pub fn bind(&mut self, i: usize) -> (&mut PortSession, &mut Wire) {
         let session = &mut self.sessions[i];
         let wire = &mut self.wire;
@@ -134,14 +133,13 @@ impl Probe {
         (session, wire)
     }
 
-    /// End session `i` (`PortSession::end`), when its host has gone: its interface's
-    /// endpoints were disabled.
+    /// Ends session `i` (`PortSession::end`) once its interface's endpoints are disabled.
     pub fn end_session(&mut self, i: usize) {
         let (session, wire) = self.bind(i);
         session.end(&mut wire.adiv5.swd);
     }
 
-    /// Run one request from session `i`. Returns `true` if the caller should enter
+    /// Runs one request from session `i`. Returns `true` if the caller should enter
     /// bootloader mode after sending the response.
     pub fn process(
         &mut self,

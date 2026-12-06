@@ -1,10 +1,6 @@
-"""Ports: the port info and select vendor commands on every build (on a
-multiprobe build, that each interface is fixed to its own port), that each port
-reaches its own board, that `probe-rs reset` resets each board, and in lines
-mode select while a session is active, that no deselected board answers
-alongside the selected one, and that a deselected board is left running and
-untouched by traffic and resets on the other ports. Running several ports at
-once on a multiprobe build is in test_concurrency.py."""
+"""Tests the port commands and that each port reaches only its own board.
+
+Several ports in use at once on multiprobe is test_concurrency.py's."""
 
 import pytest
 
@@ -13,8 +9,8 @@ from .rigs import Bench, last_line
 
 pytestmark = pytest.mark.ports
 
-# How hard to look for a second responder: a selection tends to be clean or bad
-# throughout, so this takes several of them, each with this many reset + DPIDR rounds.
+# How hard to look for a second responder. A selection tends to be clean or bad throughout,
+# so several selections are tried, each with this many reset + DPIDR rounds.
 ISOLATION_SELECTS = 10
 ISOLATION_READS = 50
 # Bad reads to describe in the assert message; the rest are only counted.
@@ -36,8 +32,7 @@ def test_invalid_port(probe: Bench) -> None:
 
 
 def test_round_trip(selecting_probe: Bench) -> None:
-    """Every port can be selected, reads back as selected, and re-selecting
-    the current port succeeds."""
+    """Every port can be selected and reads back as selected, and re-selecting it succeeds."""
     with selecting_probe.dap() as p:
         count, _ = p.port_info()
         for port in [*range(count), *reversed(range(count))]:
@@ -47,8 +42,8 @@ def test_round_trip(selecting_probe: Bench) -> None:
 
 
 def test_fixed_ports(multiprobe_probe: Bench) -> None:
-    """Each interface reports its own port as selected; DAP_Vendor2 accepts
-    that port and refuses every other one, leaving the interface where it was."""
+    """On multiprobe, each interface is fixed to its own port: DAP_Vendor2 refuses every
+    other one."""
     bench = multiprobe_probe
     count = len(bench.ports)
     for port in bench.ports:
@@ -64,8 +59,8 @@ def test_fixed_ports(multiprobe_probe: Bench) -> None:
 
 
 def test_select_while_connected(lines_probe: Bench) -> None:
-    """Selecting during an attached session succeeds, drops the session, and a
-    fresh attach afterwards reads the board on the new port."""
+    """Selecting during an attached session drops it cleanly, and a fresh attach reads the
+    board on the new port."""
     bench = lines_probe
     with bench.dap() as p:
         for port in bench.ports:
@@ -81,7 +76,7 @@ def test_select_while_connected(lines_probe: Bench) -> None:
 
 
 def test_dpidr_per_port(multiport_probe: Bench) -> None:
-    """On each port, the DPIDR read is the one of the board on that port."""
+    """Each port reads its own board's DPIDR."""
     for port in multiport_probe.ports:
         with multiport_probe.dap(port.index) as p:
             got = p.attach()
@@ -89,12 +84,11 @@ def test_dpidr_per_port(multiport_probe: Bench) -> None:
 
 
 def test_isolation(lines_probe: Bench) -> None:
-    """Once every port has been enabled, only the selected board answers: each
-    DPIDR read straight after the reset sequence, where a deselected board
-    still alive on the shared lines joins in, reads this board's value, over
-    several selections. Boards that answer together read back the OR of their
-    DPIDRs, so this can only see a board whose DPIDR differs: a port is
-    checked only if some other port's board reads differently."""
+    """In lines mode, no deselected board answers alongside the selected one in the DPIDR read
+    after a reset sequence.
+
+    Boards answering together read back the OR of their DPIDRs, so only ports whose board's
+    DPIDR differs from another's are checked."""
     bench = lines_probe
     checked = [pt for pt in bench.ports if any(o.dpidr != pt.dpidr for o in bench.ports)]
     if not checked:
@@ -139,10 +133,8 @@ def resume_all(p: dap.Dap, bench: Bench) -> None:
 
 
 def test_deselected_undisturbed(lines_probe: Bench) -> None:
-    """Lines mode, for each port: halt its board's core and write a RAM
-    marker, switch away, attach and read on every other port, switch back: the
-    core is still halted and the marker intact, so the deselected board stayed
-    powered and the other ports' traffic never reached it."""
+    """In lines mode, a deselected board stays powered and untouched by other ports' traffic:
+    its core stays halted and a RAM marker intact."""
     bench = lines_probe
     with bench.dap() as p:
         try:
@@ -174,10 +166,8 @@ def test_deselected_undisturbed(lines_probe: Bench) -> None:
 
 
 def test_reset_scope(lines_probe: Bench) -> None:
-    """Lines mode: with every board's core halted, DAP_ResetTarget on each
-    port in turn. That port's core leaves halt exactly when the reply says
-    Execute = 1 (a port without nRESET says 0 and changes nothing), and every
-    other core stays halted, so a reset never reaches another board."""
+    """In lines mode, DAP_ResetTarget resets its own board exactly when it answers Execute = 1,
+    and never another board."""
     bench = lines_probe
     with bench.dap() as p:
         try:
@@ -209,16 +199,16 @@ def test_reset_scope(lines_probe: Bench) -> None:
 
 
 def nvic_priority(irq: int) -> tuple[int, int]:
-    """The priority word holding `irq`, and the bit offset of its byte in it."""
+    """Return the address of the priority word holding `irq`, and its byte's bit offset."""
     return dap.NVIC_IPR0 + (irq & ~3), (irq & 3) * 8
 
 
 def mark_for_reset(p: dap.Dap) -> tuple[int, int] | None:
-    """Leave a mark that only a system reset removes: give the first disabled
-    IRQ a priority it doesn't have. The reset clears it to 0, and booting
-    firmware sets it to its own default, so either way the mark is gone; the
-    IRQ is disabled, so the core never sees it. Returns (irq, mark), or None if
-    no IRQ in 0..31 is both disabled and implemented."""
+    """Mark the first disabled, implemented IRQ with a priority it doesn't have.
+
+    Only a system reset removes the mark, whether booting firmware resets the priority or not,
+    and the IRQ is disabled so the core never sees it. Return (irq, mark), or None if no IRQ
+    in 0..31 qualifies."""
     enabled = p.read_word(dap.NVIC_ISER0)
     for irq in range(32):
         if enabled >> irq & 1:
@@ -240,11 +230,9 @@ def mark_for_reset(p: dap.Dap) -> tuple[int, int] | None:
 
 @pytest.mark.probe_rs
 def test_probe_rs_reset(probe: Bench) -> None:
-    """On each port, `probe-rs reset` resets the board, whatever
-    DAP_ResetTarget's Execute byte says (0 on a port without nRESET, so
-    probe-rs has to reset over SWD), and the board answers afterwards.
-    probe-rs reads DHCSR until S_RESET_ST clears, so that bit can't show the
-    reset; an NVIC mark (`mark_for_reset`) does."""
+    """`probe-rs reset` resets each board, with or without nRESET, and the board answers after.
+
+    probe-rs clears S_RESET_ST itself, so an NVIC mark (`mark_for_reset`) shows the reset."""
     for port in probe.ports:
         what = f"port {port.index} ({port.chip})"
         with probe.dap(port.index) as p:

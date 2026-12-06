@@ -45,7 +45,7 @@ def only_probe(bus: FakeBus, **kwargs: object) -> tuple[FakeProbe, Probe]:
     return fake, find_probe()
 
 
-# --- finding ---------------------------------------------------------------------------------
+# Finding probes.
 
 
 def test_list_probes_reads_identity(bus: FakeBus) -> None:
@@ -121,7 +121,7 @@ def test_list_update_devices_normalizes_the_serial(bus: FakeBus) -> None:
     assert list_update_devices() == [UpdateDevice(SERIAL, "6-2.1", None)]
 
 
-# --- the claim rule --------------------------------------------------------------------------
+# The claim rule.
 
 
 def test_each_call_claims_and_releases(bus: FakeBus) -> None:
@@ -208,7 +208,7 @@ def test_probe_that_left_the_bus(bus: FakeBus) -> None:
         probe.ports()
 
 
-# --- status ----------------------------------------------------------------------------------
+# Status.
 
 
 def test_status(bus: FakeBus) -> None:
@@ -250,7 +250,7 @@ def test_multiprobe_status_polling_is_the_ports_own(bus: FakeBus) -> None:
     assert [probe.status(port=n).polling for n in range(4)] == [True, True, False, True]
 
 
-# --- polling ---------------------------------------------------------------------------------
+# Polling.
 
 
 def test_polling(bus: FakeBus) -> None:
@@ -363,11 +363,11 @@ def test_multiprobe_wait_for_target_with_polling_off(bus: FakeBus) -> None:
         probe.wait_for_target(port=3, timeout=60)
 
 
-# --- current monitor -------------------------------------------------------------------------
+# Current monitor.
 
 
 def monitored_probe(bus: FakeBus, every: int = 1, **kwargs: object) -> tuple[FakeProbe, Probe]:
-    """A probe whose current monitor takes a new reading every `every` DAP_Vendor4 requests,
+    """Add a probe whose current monitor takes a new reading every `every` DAP_Vendor4 requests,
     its current being the sample count in mA."""
     fake, probe = only_probe(bus, **kwargs)
     fake.monitor = 2
@@ -489,7 +489,7 @@ def test_multiprobe_current_uses_any_free_interface(bus: FakeBus) -> None:
     assert fake.request_interfaces == [2]
 
 
-# --- ports -----------------------------------------------------------------------------------
+# Ports.
 
 
 def test_select_port(bus: FakeBus) -> None:
@@ -552,7 +552,7 @@ def test_port_zero_works_on_a_single_port_probe(bus: FakeBus) -> None:
         probe.select_port(1)
 
 
-# --- the lock --------------------------------------------------------------------------------
+# The lock.
 
 
 def test_use_port_selects_and_stays_selected(bus: FakeBus) -> None:
@@ -644,7 +644,7 @@ def test_lock_without_a_runtime_dir(
         assert list(tmp_path.glob(f"swdprobe-*/{SERIAL}.lock"))
 
 
-# --- update mode -----------------------------------------------------------------------------
+# Update mode.
 
 
 def becomes_update_device(bus: FakeBus, fake: FakeProbe, serial: str = "F4:12:FA:E0:43:A8") -> None:
@@ -744,7 +744,7 @@ def test_enter_bootloader_waits_for_the_tty(bus: FakeBus, monkeypatch: pytest.Mo
     assert probe.enter_bootloader(timeout=0.2).tty == "/dev/ttyACM3"
 
 
-# --- multiprobe: one interface per port ------------------------------------------------------
+# Multiprobe: one interface per port.
 
 
 def only_multiprobe(bus: FakeBus, ports: int = 4) -> tuple[FakeProbe, Probe]:

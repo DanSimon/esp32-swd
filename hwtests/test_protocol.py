@@ -1,7 +1,5 @@
-"""How the probe answers requests CMSIS-DAP says it must handle in a particular
-way: DAP_Transfer requests it doesn't implement, and requests cut short. Each
-is sent raw through dap.py, and each test checks both the answer and that
-nothing reached the target that shouldn't have."""
+"""Tests how the probe answers requests whose handling CMSIS-DAP pins down, sent raw through
+dap.py, checking both the answer and that nothing unwanted reached the target."""
 
 import time
 import warnings
@@ -13,15 +11,15 @@ from .rigs import Bench
 
 pytestmark = pytest.mark.protocol
 
-# What the B-3 test writes to each board's RAM word first, so a stray write shows.
+# Written to each board's RAM word first, so a stray write shows.
 SENTINEL = 0x5A5A_A5A5
 # What a misparsed value-match read would write there instead.
 MARKER = 0x02C0_FFEE
 
 
 def refused(resp: bytes, count: int = 0) -> dap.Transfer:
-    """Parse a DAP_Transfer response and check it ended in a protocol error
-    after `count` transfers."""
+    """Parse a DAP_Transfer response, asserting it ended in a protocol error after `count`
+    transfers."""
     x = dap.Dap.parse_transfer(resp)
     assert (x.count, x.resp) == (count, dap.PROTOCOL_ERROR), (
         f"{count} done and a protocol error expected, got {x.count} done, "
@@ -31,15 +29,13 @@ def refused(resp: bytes, count: int = 0) -> dap.Transfer:
 
 
 def value_match_packet(addr: int, marker: int) -> bytes:
-    """A three-transfer DAP_Transfer that is harmless as CMSIS-DAP defines it,
-    but writes `marker` to `addr` through MEM-AP 0 if its value-match bytes are
-    run as requests (the bug this guards against).
+    """Return a DAP_Transfer that is harmless as CMSIS-DAP defines it, but writes `marker` to
+    `addr` through MEM-AP 0 if its match bytes are run as requests.
 
-    As specified: a value-match read of DPIDR (its match value being an AP TAR
-    write request and 3 bytes of `addr`), a match-mask write (its mask being a
-    DRW write request and 3 bytes of `marker`), then a DPIDR read (the top
-    byte of `marker`). Parsed without the match bytes: a DPIDR read, a TAR
-    write of `addr`, a DRW write of `marker`."""
+    As specified: a value-match read of DPIDR (its match value being an AP TAR write request
+    and 3 bytes of `addr`), a match-mask write (its mask being a DRW write request and 3 bytes
+    of `marker`), then a DPIDR read (the top byte of `marker`). Parsed without the match
+    bytes: a DPIDR read, a TAR write of `addr`, a DRW write of `marker`."""
     a = addr.to_bytes(4, "little")
     m = marker.to_bytes(4, "little")
     assert a[3] == dap.XFER_MATCH_MASK, "addr must start with the match-mask request byte"
@@ -49,12 +45,8 @@ def value_match_packet(addr: int, marker: int) -> bytes:
 
 
 def test_unsupported_transfer_bits(probe: Bench) -> None:
-    """On each port, DAP_Transfer requests with value match, match mask or
-    timestamp set end the command with a protocol error, and none reaches the
-    target: a value-match read whose match bytes would write RAM if run leaves
-    the RAM word alone, a match-mask write of SELECT leaves AP reads working,
-    and a timestamp read returns no data. A plain transfer before a refused
-    one runs and is counted."""
+    """DAP_Transfer requests with value match, match mask or timestamp end in a protocol error
+    without reaching the target, while a plain transfer before one runs and is counted."""
     for port in probe.ports:
         what = f"port {port.index}"
         with probe.dap(port.index) as p:
@@ -164,9 +156,8 @@ SHORT = [
 
 @pytest.mark.parametrize(("request_", "answer"), SHORT)
 def test_short_request(probe: Bench, request_: bytes, answer: bytes) -> None:
-    """A command cut one byte short gets its command's smallest valid answer
-    (DAP_ERROR, or nothing done), and the probe stays in step: a DAP_Vendor3
-    straight after gets its own answer. Port 0 only: no wire is involved."""
+    """A command cut one byte short gets its smallest valid answer, and the probe stays in step
+    for the next request."""
     with probe.dap(0) as p:
         got = p.command(request_)
         assert got == answer, f"{request_.hex()}: answered {got.hex()}, expected {answer.hex()}"
@@ -174,9 +165,7 @@ def test_short_request(probe: Bench, request_: bytes, answer: bytes) -> None:
 
 
 def test_short_swd_configure(probe: Bench) -> None:
-    """A cut-short DAP_SWD_Configure changes nothing: with a 2-cycle
-    turnaround set, which this target doesn't use, DPIDR still reads wrong
-    after it, and reads right once the turnaround is set back to 1. Port 0."""
+    """A cut-short DAP_SWD_Configure leaves the turnaround setting unchanged."""
     dpidr = probe.ports[0].dpidr
     with probe.dap(0) as p:
         p.read_dpidr()
@@ -192,15 +181,15 @@ def test_short_swd_configure(probe: Bench) -> None:
         assert p.dp_read(dap.DP_R_DPIDR) == dpidr
 
 
-# How long to watch the poll task's view of a target after a session ends:
-# several polls, which run every 100 ms.
+# How long to watch the poll task's view of a target after a session ends: several polls
+# (see docs/vendor-commands.md for their interval).
 WATCH_S = 1.0
 # The most a DAP_SWJ_Pins with nothing to wait for may take, USB round trip included.
 PINS_FAST_S = 0.1
 
 
 def targets_seen(p: dap.Dap, secs: float) -> list[int]:
-    """The target states DAP_Vendor3 reports over `secs`."""
+    """Return the target states DAP_Vendor3 reports over `secs`."""
     seen = []
     deadline = time.monotonic() + secs
     while time.monotonic() < deadline:
@@ -211,11 +200,8 @@ def targets_seen(p: dap.Dap, secs: float) -> list[int]:
 
 @pytest.mark.parametrize("end", ["disconnect", "port_reset"])
 def test_session_end_resets_settings(probe: Bench, end: str) -> None:
-    """On each port, a session that sets a 2-cycle turnaround (which breaks
-    DPIDR reads on these targets) and ends, by DAP_Disconnect or a USB port
-    reset, leaves the turnaround at its default: the poll task, which uses the
-    session's settings, keeps finding the target, and a new session reads
-    DPIDR after a line reset with nothing reconfigured."""
+    """A session's DAP_SWD_Configure doesn't outlive it: after DAP_Disconnect or a USB port
+    reset, the poll task and a new session both read the target with the default turnaround."""
     for port in probe.ports:
         what = f"port {port.index}, after {end}"
         with probe.dap(port.index) as p:
@@ -240,10 +226,8 @@ def test_session_end_resets_settings(probe: Bench, end: str) -> None:
 
 
 def test_swj_pins_wait(probe: Bench) -> None:
-    """On each port, DAP_SWJ_Pins with a 1 s wait returns at once when nothing
-    it drives is selected: no pin selected, SWCLK and SWDIO selected (which it
-    doesn't drive), or nRESET selected on a port without one. nRESET reads
-    released throughout."""
+    """DAP_SWJ_Pins with a 1 s wait returns at once when it selects no pin the probe drives,
+    and nRESET reads released throughout."""
     for port in probe.ports:
         what = f"port {port.index}"
         with probe.dap(port.index) as p:
@@ -258,9 +242,8 @@ def test_swj_pins_wait(probe: Bench) -> None:
                 assert pins & dap.PIN_NRESET, f"{what}: {name} selected: nRESET reads low"
 
 
-# Cortex-M CPUID: read-only, in the System Control Space, which refuses an
-# unprivileged access. An unprivileged write to it is a bus error on every chip
-# the suite has run on, so it sets the AP's sticky error without changing anything.
+# Cortex-M CPUID: read-only, in the System Control Space, which refuses an unprivileged
+# access, so an unprivileged write sets the AP's sticky error without changing anything.
 CPUID = 0xE000_ED00
 # MEM-AP CSW as `dap.CSW_WORD_INC`, but unprivileged (HPROT[1], bit 25, clear).
 CSW_UNPRIVILEGED = dap.CSW_WORD_INC & ~(1 << 25)
@@ -271,8 +254,7 @@ WRITE_WORDS = 64
 
 
 def test_last_write_completes(probe: Bench) -> None:
-    """On each port, a DAP_TransferBlock write to RAM answers OK, and a
-    read-back in the next request matches every word, the last included."""
+    """A DAP_TransferBlock write completes, its last word included, before the probe answers."""
     for port in probe.ports:
         what = f"port {port.index}"
         with probe.dap(port.index) as p:
@@ -293,11 +275,10 @@ def test_last_write_completes(probe: Bench) -> None:
 
 
 def test_write_fault_reported(probe: Bench) -> None:
-    """On each port, an AP write the target faults (an unprivileged write to
-    CPUID) reports FAULT on the request that held it, with every transfer
-    counted, from DAP_Transfer and DAP_TransferBlock alike; after an ABORT,
-    the next request is clean. A board where that write sets no sticky error
-    is skipped, by name."""
+    """A faulting AP write reports FAULT on its own request, from DAP_Transfer and
+    DAP_TransferBlock alike, and the next request after an ABORT is clean.
+
+    Skips, by name, a board where the write to CPUID sets no sticky error."""
     skipped = []
     for port in probe.ports:
         what = f"port {port.index}"
@@ -335,11 +316,8 @@ def test_write_fault_reported(probe: Bench) -> None:
 @pytest.mark.usb
 @pytest.mark.parametrize("words", [127, 31])
 def test_full_frame_response(probe: Bench, words: int) -> None:
-    """Port 0: a block read whose response fills whole frames, read into
-    exactly the packet size `DAP_Info` reports, then a DPIDR read: the second
-    answer is the DPIDR read's, and nothing is left on the endpoint. 127 words
-    fill the packet (512 bytes), so the probe sends no ZLP; 31 words fill two
-    frames (128 bytes), so it ends them with one."""
+    """A response that fills whole USB frames ends correctly: with no ZLP when it fills the
+    packet (127 words), and with one when it doesn't (31 words)."""
     port = probe.ports[0]
     with probe.dap(0) as p:
         p.attach()

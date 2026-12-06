@@ -28,13 +28,8 @@ use ssd1306::mode::BufferedGraphicsModeAsync;
 use ssd1306::prelude::*;
 use ssd1306::{I2CDisplayInterface, Ssd1306Async};
 
-// ---------------------------------------------------------------------------
-// Compile-time chip selection
-//
-// Exactly one of the `ina219` / `ina226` / `ina228` features must be enabled.
-// `Ina` aliases the selected driver; all three share the same
-// `new(i2c, addr, r_shunt_ohms, max_amps)` constructor and `read()` API.
-// ---------------------------------------------------------------------------
+// `Ina` aliases the one driver the chip feature selects. All three share `read()`;
+// `new_ina` handles their different constructors.
 
 #[cfg(not(any(feature = "ina219", feature = "ina226", feature = "ina228")))]
 compile_error!("enable exactly one INA chip feature: `ina219`, `ina226`, or `ina228`");
@@ -56,8 +51,7 @@ use ina2xx::Ina228 as Ina;
 #[cfg(feature = "ina228")]
 use self::ina2xx::{Averaging, ConversionTime, Mode};
 
-/// Shunt resistor value in ohms, a build-time constant: set it to your board's shunt
-/// (0.1 Ω on the example board in `docs/hardware.md`).
+/// Shunt resistor in ohms: set it to your board's (see docs/hardware.md#current-monitor).
 const SHUNT_OHMS: f32 = 0.1;
 
 /// Pause between INA reads while it is answering (display or not).
@@ -67,17 +61,15 @@ const POLL_MS: u64 = 300;
 /// it doubles on each miss, up to `MAX_RETRY_MS`.
 const RETRY_MS: u64 = 1000;
 
-/// Longest pause between probes. A bus that doesn't answer can stall the
-/// executor for up to one `I2C_TIMEOUT_MS` per probe (the INA's accesses are
-/// blocking; the display's are not), so a board with nothing fitted, or
-/// something else on these pins, loses at most ~20 ms every 2 s; a device that
-/// comes back is found within 2 s.
+/// Longest pause between probes. An INA probe on a bus that doesn't answer blocks the
+/// executor for up to `I2C_TIMEOUT_MS` (the display's accesses are async), so this
+/// bounds what a board with nothing fitted loses, and how long a device that comes back
+/// goes unseen.
 const MAX_RETRY_MS: u64 = 2000;
 
-/// Longest any one I²C transaction may take. The driver's default is to wait
-/// forever, and a bus held low (by something else on the pins, or a wedged
-/// device) then hangs the whole executor, USB included. The longest transaction
-/// here is a 17-byte display write, about 2 ms at 100 kHz.
+/// Longest any one I²C transaction may take; must exceed the longest, a 17-byte display
+/// write (about 2 ms at 100 kHz). Not the driver's default, which waits forever: a bus
+/// held low would then hang the whole executor, USB included.
 const I2C_TIMEOUT_MS: u64 = 20;
 
 /// The I²C bus the INA and the display share, in async mode.
@@ -86,18 +78,17 @@ type Bus = Mutex<NoopRawMutex, I2c<'static, Async>>;
 /// The display's async handle on the shared bus.
 type DisplayDev<'a> = I2cDevice<'a, NoopRawMutex, I2c<'static, Async>>;
 
-/// The SSD1306 OLED in buffered graphics mode, driven asynchronously so its flushes
-/// leave the executor free for USB.
+/// The SSD1306 OLED in buffered graphics mode, async so its flushes leave the executor
+/// free for USB (see docs/architecture.md#current-monitor-and-usb).
 type Display<'a> = Ssd1306Async<
     I2CInterface<DisplayDev<'a>>,
     DisplaySize128x32,
     BufferedGraphicsModeAsync<DisplaySize128x32>,
 >;
 
-/// Blocking access to the shared bus, for the INA driver. Its reads are a few
-/// bytes each, so blocking the executor for them is harmless; the display's
-/// flushes (a whole frame) go through the async `I2cDevice` instead. Both are
-/// used in turn from the one task, so the bus is always free when the INA asks.
+/// Blocking access to the shared bus, for the INA driver, whose reads are a few bytes
+/// each. The display and the INA are used in turn from one task, so the bus is always
+/// free when the INA asks.
 struct BlockingDevice<'a>(&'a Bus);
 
 impl embedded_hal::i2c::ErrorType for BlockingDevice<'_> {
@@ -118,16 +109,16 @@ impl embedded_hal::i2c::I2c for BlockingDevice<'_> {
     }
 }
 
-/// Peripherals handed to `run()`: I2C0 and its two pads, any GPIOs.
+/// Peripherals `run()` owns: I2C0 and its two pads, which may be any GPIOs.
 pub struct Peripherals {
     pub i2c0: peripherals::I2C0<'static>,
-    /// I2C clock line
+    /// I²C clock line.
     pub scl: AnyPin<'static>,
-    /// I2C data line
+    /// I²C data line.
     pub sda: AnyPin<'static>,
 }
 
-/// Probe for the INA chip and configure it; `None` if it doesn't answer.
+/// Probes for the INA chip and configures it; `None` if it doesn't answer.
 fn new_ina(bus: &Bus) -> Option<Ina<BlockingDevice<'_>>> {
     // The INA228 derives its Current_LSB from the (auto-)selected range, so it
     // takes no `max_amps`; the INA219/INA226 take an explicit full-scale current.
@@ -150,7 +141,7 @@ fn new_ina(bus: &Bus) -> Option<Ina<BlockingDevice<'_>>> {
     ina.ok()
 }
 
-/// Bring up the display; `None` if it doesn't answer.
+/// Brings up the display; `None` if it doesn't answer.
 async fn new_display(bus: &Bus) -> Option<Display<'_>> {
     let mut display = Ssd1306Async::new(
         I2CDisplayInterface::new(I2cDevice::new(bus)),
@@ -162,14 +153,11 @@ async fn new_display(bus: &Bus) -> Option<Display<'_>> {
     Some(display)
 }
 
-/// Run the monitor forever, passing every result to `sink`: `Some` after a good
-/// reading, `None` while the INA is missing or when a read fails. The INA is read
-/// every `POLL_MS` whenever it answers, display or not. A missing INA or display is
-/// not an error: each is probed again, backing off from `RETRY_MS` to
-/// `MAX_RETRY_MS`, until it answers, and one that stops answering (an I²C glitch, a
-/// loose connector) is dropped and probed for again. Every transaction has a
-/// timeout, so the rest of the firmware never depends on this hardware being fitted
-/// or on the bus being sane.
+/// Runs the monitor forever, passing every result to `sink`: `Some` after a good
+/// reading, `None` while the INA is missing or when a read fails. A missing or failing
+/// INA or display isn't an error: it is probed for again, backing off from `RETRY_MS`
+/// to `MAX_RETRY_MS`. Every transaction has a timeout, so the rest of the firmware never
+/// depends on this hardware being fitted or the bus being sane.
 pub async fn run(p: Peripherals, mut sink: impl FnMut(Option<Measurement>)) -> ! {
     let i2c_config = Config::default()
         .with_frequency(Rate::from_khz(100))

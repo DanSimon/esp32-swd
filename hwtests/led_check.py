@@ -1,8 +1,8 @@
-"""A by-eye check of the status LEDs with polling on and off, which no test can
-see: puts one probe through each state, checks what it reports there, says what
-each LED should show and asks y/n. Run from this directory with
-`uv run --no-project --with-editable ../tools --with pyusb python led_check.py [--serial S]`;
-it needs only dap.py and swdprobe, and pytest doesn't collect it."""
+"""Check the status LEDs by eye, with polling on and off, since no test can see them: walk
+one probe through each state, check what it reports there, say what each LED should show
+and ask y/n. Run from this directory with
+`uv run --no-project --with-editable ../tools --with pyusb python led_check.py [--serial S]`
+(see README.md#led-check)."""
 
 from __future__ import annotations
 
@@ -57,12 +57,12 @@ class Walk:
         self.session: dap.Dap | None = None
 
     def open(self, port: int) -> dap.Dap:
-        """A raw session reaching `port`'s status: its own interface on
+        """Return a raw session reaching `port`'s status: its own interface on
         multiprobe, else the one interface (the selected port, in lines mode)."""
         return dap.Dap(self.serial, iface=port if self.multiprobe else 0)
 
     def report(self) -> tuple[int, dap.Status]:
-        """The polled mask and the chosen port's status, through the open
+        """Return the polled mask and the chosen port's status, through the open
         session if there is one (a one-interface build has no other way in)."""
         if self.session is not None:
             return self.session.polled(), self.session.status()
@@ -70,7 +70,7 @@ class Walk:
             return p.polled(), p.status()
 
     def color(self, port: int, polled: int, blinking: bool) -> str:
-        """What `port`'s LED should show."""
+        """Return what `port`'s LED should show."""
         if self.lines and port != self.chosen:
             return "off"
         if polled >> port & 1:
@@ -80,7 +80,7 @@ class Walk:
         return "off"
 
     def describe(self, polled: int, blinking: bool) -> str:
-        """Every LED's expected look, for the prompt."""
+        """Return every LED's expected look, for the prompt."""
         colors = [self.color(n, polled, blinking) for n in range(self.count)]
         if any(c.startswith(("green", "solid green")) for c in colors):
             onboard = "green, blinking white" if blinking else "green"
@@ -124,7 +124,8 @@ class Walk:
         self.results.append((name, wrong))
 
     def polling_on(self) -> Expect:
-        """Polling on everywhere, waiting for the chosen port's target."""
+        """Turn polling on everywhere, wait for the chosen port's target, and return
+        what the probe should then report."""
         self.client.set_polling(True)
         deadline = time.monotonic() + SETTLE_S
         while True:
@@ -136,8 +137,8 @@ class Walk:
         return Expect(self.full, dap.TARGET_PRESENT, self.dpidr)
 
     def find_targets(self) -> None:
-        """What each port's target reads with polling on, and the chosen
-        board's DPIDR, read over its own session rather than from the poll."""
+        """Record what each port's target reads with polling on, and the chosen board's
+        DPIDR, read over its own session rather than from the poll."""
         self.client.set_polling(True)
         time.sleep(SETTLE_S)
         ports = [self.chosen] if self.lines else range(self.count)
@@ -219,7 +220,8 @@ class Reading:
 
 
 def ask(question: str) -> bool:
-    """A y/n answer; anything else asks again, and end of input is no."""
+    """Return the y/n answer to `question`, asking again on anything else; end of
+    input is no."""
     while True:
         try:
             answer = input(f"{question} [y/n] ").strip().lower()
@@ -240,7 +242,7 @@ def restore(client: Probe, found: list[bool]) -> None:
 
 
 def pick(serial: str | None) -> Probe:
-    """The probe with `serial`, or the only esp32-swd on USB."""
+    """Return the probe with `serial`, or the only esp32-swd on USB."""
     if serial is not None:
         return find_probe(serial)
     probes = list_probes()
@@ -251,7 +253,7 @@ def pick(serial: str | None) -> Probe:
 
 
 def chosen_port(client: Probe) -> int:
-    """The port to walk through: the selected one in lines mode, where only
+    """Return the port to walk through: the selected one in lines mode, where only
     its LED is ever lit; else the first whose target reads present."""
     status = client.status()
     if status.multiport_lines or status.port_count == 1:

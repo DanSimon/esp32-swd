@@ -1,12 +1,7 @@
-"""Reads through the probe, repeated enough to catch intermittent failures:
-DP and memory reads over raw CMSIS-DAP (so every ACK is counted, with no host
-library retrying behind the test), request and response sizes at USB frame
-boundaries, short sessions that hand the wire back and forth with the probe's
-poll task, and probe-rs reads as a user would run them.
+"""Tests reads through the probe, repeated enough to catch intermittent failures.
 
-Memory reads compare each word against the value most reads of that address
-returned: the regions read (the start of the target's flash, which holds the
-suite's image, and the Cortex-M ROM table) don't change while the tests run."""
+Memory reads compare each word against the value most reads of that address returned, since
+the regions read (the suite's image in flash and the Cortex-M ROM table) don't change."""
 
 import time
 from collections import Counter, defaultdict
@@ -26,9 +21,9 @@ ROM_TABLE = 0xE00F_F000
 
 
 class Tally:
-    """Counts reads and their failures by port and kind, and keeps the first
-    few failures' details for the assert message. Set `port` before each
-    port's reads."""
+    """Count reads and their failures by port and kind, keeping the first few failures' details.
+
+    Set `port` before each port's reads."""
 
     def __init__(self) -> None:
         self.port = 0
@@ -42,9 +37,8 @@ class Tally:
             self.samples.append(f"port {self.port}: {kind}: {detail}")
 
     def transfer(self, x: dap.Transfer, expected: int, what: str) -> bool:
-        """Account for a transfer that should have completed `expected`
-        transfers (reads and writes); True if it did. Each word it returned
-        counts as a read."""
+        """Count a response that should have completed `expected` transfers; return whether it
+        did. Each word it returned counts as a read."""
         self.reads += len(x.words)
         if x.ok and x.count == expected:
             return True
@@ -53,8 +47,7 @@ class Tally:
         return False
 
     def report(self) -> None:
-        """Fail on any failure, with the counts by port and kind and the first
-        few failures' details."""
+        """Assert there were reads and no failures, describing any failures found."""
         assert self.reads > 0, "no reads happened"
         total = sum(self.failures.values())
         counts = ", ".join(
@@ -65,8 +58,8 @@ class Tally:
 
 
 def guarded(tally: Tally, p: dap.Dap, what: str, fn: Any, *args: Any) -> Any:
-    """Run `fn(*args)`, counting a USB timeout or a mismatched response as a
-    failure and resyncing; returns None then."""
+    """Return `fn(*args)`, or None after counting a USB timeout or bad response as a failure
+    and recovering."""
     import usb.core
 
     try:
@@ -89,8 +82,7 @@ def check_words(tally: Tally, reads: dict[int, list[int]]) -> None:
 
 
 def test_dpidr(probe: Bench) -> None:
-    """On each port, 20,000 DPIDR reads, 50 to a DAP_Transfer: every one ACKs
-    OK with good parity and reads the board's DPIDR."""
+    """Batched DPIDR reads on each port all ACK OK with good parity and read the right value."""
     tally = Tally()
     batch = [(dap.DP_R_DPIDR, None)] * 50
     for port in probe.ports:
@@ -111,10 +103,8 @@ def test_dpidr(probe: Bench) -> None:
 
 
 def test_memory_single(probe: Bench) -> None:
-    """On each port, 40 passes over 1 KiB of code and the ROM table's first 16
-    entries, one TAR write + DRW read per word, 20 words to a DAP_Transfer:
-    each read is the posted AP read plus the RDBUFF the probe adds to collect
-    it."""
+    """Single-word memory reads (a TAR write and a DRW read each) on each port all complete
+    and match, exercising the RDBUFF read the probe adds to collect each posted AP read."""
     tally = Tally()
     for port in probe.ports:
         addrs = [port.flash + 4 * i for i in range(256)] + [ROM_TABLE + 4 * i for i in range(16)]
@@ -140,18 +130,14 @@ def test_memory_single(probe: Bench) -> None:
     tally.report()
 
 
-# Block lengths: 1 word; 15 and 31, whose 64- and 128-byte responses fill whole
-# USB frames (so the probe ends them with a ZLP); 127, whose 512-byte response
-# fills the packet (so it doesn't); 126, the most probe-rs asks for; and some in
-# between.
+# Block lengths: 15 and 31 fill whole USB frames (so the probe ends them with a ZLP), 127
+# fills the packet (so it doesn't), and 126 is the most probe-rs asks for.
 BLOCKS = [1, 15, 16, 31, 64, 126, 127]
 
 
 @pytest.mark.parametrize("words", BLOCKS)
 def test_memory_block(probe: Bench, words: int) -> None:
-    """On each port, about 10,000 words at the start of its flash read with
-    DAP_TransferBlock in blocks of `words`: every block completes and every
-    word matches."""
+    """DAP_TransferBlock reads of `words` words on each port all complete and match."""
     tally = Tally()
     for port in probe.ports:
         tally.port = port.index
@@ -175,9 +161,8 @@ def test_memory_block(probe: Bench, words: int) -> None:
 
 @pytest.mark.usb
 def test_request_lengths(probe: Bench) -> None:
-    """On each port, DAP_Transfer requests of every length from 4 to 130 bytes
-    (1 to 127 DPIDR reads), each sent as one bulk transfer with no ZLP, as
-    probe-rs sends them: each gets its own response, with every read done."""
+    """Every DAP_Transfer request length from 1 to 127 reads, sent with no ZLP as probe-rs
+    sends them, gets its own complete response."""
     import usb.core
 
     tally = Tally()
@@ -204,12 +189,8 @@ def test_request_lengths(probe: Bench) -> None:
 
 @pytest.mark.usb
 def test_reconfigure(probe: Bench) -> None:
-    """60 rounds of 0 to 5 DPIDR requests of 1 to 7 frames each way, then
-    SET_CONFIGURATION re-sent to the configured probe (as libusb's
-    set_configuration() does), then one more read: every request is answered.
-    The host resets its bulk data toggles on each SET_CONFIGURATION, so the
-    probe must too, or it drops the first packet after an odd number of them.
-    This is about USB, not the wire, so it runs on port 0 only."""
+    """Requests are still answered after SET_CONFIGURATION is re-sent mid-session, whatever
+    parity the data toggles were at (see docs/cmsis-dap.md#usb-framing)."""
     import usb.core
 
     tally = Tally()
@@ -240,9 +221,8 @@ def test_reconfigure(probe: Bench) -> None:
 
 
 def test_sessions(probe: Bench) -> None:
-    """On each port, 120 short sessions (connect, attach, read 16 words,
-    disconnect), 0 to 250 ms apart: between sessions the probe's poll task
-    takes the wire, and each new session must still read correctly."""
+    """Short sessions on each port read correctly though the poll task takes the wire between
+    them."""
     tally = Tally()
     gaps = [0.0, 0.03, 0.1, 0.15, 0.25]
     for port in probe.ports:
@@ -271,8 +251,7 @@ def test_sessions(probe: Bench) -> None:
 
 @pytest.mark.probe_rs
 def test_probe_rs(probe: Bench) -> None:
-    """On each port, 30 runs of `probe-rs read` of 4 KiB at the start of its
-    flash: every run succeeds, and reads what dap.py reads there."""
+    """Repeated `probe-rs read` runs on each port all succeed and match what dap.py reads."""
     tally = Tally()
     for port in probe.ports:
         tally.port = port.index

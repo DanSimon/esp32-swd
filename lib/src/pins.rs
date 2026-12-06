@@ -1,6 +1,6 @@
-//! Compile-time checks on the pin assignments in `config.rs`, run in every build. The
-//! firmware takes these pads by number (`AnyPin::steal`), so these checks are what keep
-//! any two uses off the same GPIO, and every pin on a GPIO the ESP32-S3 has.
+//! Compile-time checks on the pin assignments in `config.rs`. The firmware takes pads by
+//! number (`AnyPin::steal`), so these checks are what keep two uses off one GPIO and every
+//! pin on a GPIO the ESP32-S3 has.
 
 use crate::config::{
     PIN_I2C_SCL, PIN_I2C_SDA, PIN_NEOPIXEL, PIN_PORT_BUTTON, PIN_USB_DM, PIN_USB_DP, PORT_COUNT,
@@ -25,7 +25,7 @@ enum Role {
     Enable,
 }
 
-/// Field `f` of `port` as `(role, pin)`, for the five fields in order.
+/// Returns field `f` of `port` as `(role, pin)`, the five fields in order.
 const fn field(port: &Port, f: usize) -> (Role, Option<u8>) {
     match f {
         0 => (Role::Swclk, Some(port.swclk)),
@@ -37,7 +37,7 @@ const fn field(port: &Port, f: usize) -> (Role, Option<u8>) {
 }
 const FIELDS: usize = 5;
 
-/// Whether two table entries on the same GPIO are allowed to share it.
+/// Returns whether two table entries on the same GPIO may share it.
 const fn may_share(i: usize, a: Role, j: usize, b: Role) -> bool {
     let same_port = i == j;
     let sense_on_swdio = matches!(
@@ -54,10 +54,8 @@ const fn may_share(i: usize, a: Role, j: usize, b: Role) -> bool {
     match a {
         // Each port has its own SWDIO and enable pin.
         Role::Enable | Role::Swdio | Role::Sense => false,
-        // Lines mode may share a clock or reset between boards, since only the selected
-        // one has a session. In `multiprobe` every port's session stays live while another
-        // has the wire, so a shared clock would line-reset its board and a shared reset
-        // would reset it.
+        // Lines mode may share a clock or reset, since only the selected port has a
+        // session; `multiprobe` may not (see docs/multiport.md#the-port-table).
         Role::Swclk | Role::Nreset => !cfg!(feature = "multiprobe"),
     }
 }
@@ -99,12 +97,12 @@ const fn table_avoids(pin: u8) -> bool {
     true
 }
 
-/// `pin` is a GPIO the ESP32-S3 has: 0 to 21 and 26 to 48 (22 to 25 don't exist).
+/// `pin` is a GPIO the ESP32-S3 has.
 const fn exists(pin: u8) -> bool {
     pin <= 21 || (pin >= 26 && pin <= 48)
 }
 
-/// `pin` is one of the SPI flash/PSRAM pads (26 to 32).
+/// `pin` is one of the SPI flash/PSRAM pads.
 const fn is_flash(pin: u8) -> bool {
     pin >= 26 && pin <= 32
 }
@@ -124,7 +122,7 @@ const fn table_pins_exist() -> bool {
 }
 
 /// No table pin is one the probe needs for something else: the Neopixel, the port
-/// button (lines mode only), USB, or the SPI flash/PSRAM (26 to 32).
+/// button (lines mode only), USB, or the SPI flash/PSRAM.
 const fn avoids_reserved() -> bool {
     let mut pin = 26;
     while pin <= 32 {

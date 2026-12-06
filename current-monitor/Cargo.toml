@@ -1,3 +1,4 @@
+# The optional current monitor: an INA219/226/228 driver and SSD1306 readout over I²C.
 [package]
 name         = "current-monitor"
 description  = "INA219/226/228 current-monitor driver with SSD1306 display for the esp32-swd probe"
@@ -11,9 +12,7 @@ categories.workspace   = true
 publish      = false
 
 [features]
-# Select exactly one INA current-monitor chip. `lib.rs` picks the driver at
-# compile time based on which is enabled; enabling none or more than one is a
-# compile error.
+# Select exactly one INA chip; none or several is a compile error.
 default = ["ina228"]
 ina219  = []
 ina226  = []

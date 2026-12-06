@@ -52,11 +52,9 @@ POLLING_LEN = 6
 
 
 class TargetState(enum.Enum):
-    """What the probe's poll task knows about the target on the selected port (on a `multiprobe`
-    build, the asking interface's port). `UNKNOWN` during a host session, with the port's
-    polling off, or before the first poll. `ABSENT` only means the last poll got no answer: the
-    poll task selects only the multidrop DPs it knows (the RP2040's), so another multidrop part
-    reads absent even while probe-rs can attach to it."""
+    """What the probe's poll task last saw on the selected port (on a `multiprobe` build, the
+    asking interface's port), as `DAP_Vendor3` in docs/vendor-commands.md defines it. `ABSENT`
+    doesn't prove nothing is connected."""
 
     UNKNOWN = 0
     ABSENT = 1
@@ -119,37 +117,37 @@ class StatusReport:
 
 
 def encode_info(info_id: int) -> bytes:
-    """A `DAP_Info` request."""
+    """Return a `DAP_Info` request."""
     return bytes([DAP_INFO, info_id])
 
 
 def encode_enter_bootloader() -> bytes:
-    """A `DAP_Vendor0` request."""
+    """Return a `DAP_Vendor0` request."""
     return bytes([DAP_VENDOR0])
 
 
 def encode_port_info() -> bytes:
-    """A `DAP_Vendor1` request."""
+    """Return a `DAP_Vendor1` request."""
     return bytes([DAP_VENDOR1])
 
 
 def encode_port_select(port: int) -> bytes:
-    """A `DAP_Vendor2` request."""
+    """Return a `DAP_Vendor2` request."""
     return bytes([DAP_VENDOR2, port])
 
 
 def encode_status() -> bytes:
-    """A `DAP_Vendor3` request."""
+    """Return a `DAP_Vendor3` request."""
     return bytes([DAP_VENDOR3])
 
 
 def encode_current() -> bytes:
-    """A `DAP_Vendor4` request."""
+    """Return a `DAP_Vendor4` request."""
     return bytes([DAP_VENDOR4])
 
 
 def encode_polling(port: int | None, action: PollAction) -> bytes:
-    """A `DAP_Vendor5` request, for one port or (None) every port."""
+    """Return a `DAP_Vendor5` request, for one port or (None) every port."""
     return bytes([DAP_VENDOR5, EVERY_PORT if port is None else port, action])
 
 
@@ -168,7 +166,7 @@ def _require(response: bytes, length: int) -> None:
 
 
 def decode_info_string(response: bytes) -> str:
-    """The string in a `DAP_Info` response, empty if the probe doesn't have it."""
+    """Return the string in a `DAP_Info` response, empty if the probe doesn't have it."""
     _require(response, 2)
     length = response[1]
     _require(response, 2 + length)
@@ -176,14 +174,14 @@ def decode_info_string(response: bytes) -> str:
 
 
 def decode_enter_bootloader(response: bytes) -> None:
-    """Check a `DAP_Vendor0` response."""
+    """Raise `ProtocolError` unless a `DAP_Vendor0` response reports success."""
     _require(response, 2)
     if response[1] != STATUS_OK:
         raise ProtocolError(f"probe refused to reboot: {response.hex()}")
 
 
 def decode_port_info(response: bytes) -> PortInfo:
-    """A `DAP_Vendor1` response."""
+    """Decode a `DAP_Vendor1` response."""
     _require(response, 2)
     if response[1] != STATUS_OK:
         raise ProtocolError(f"bad port info: {response.hex()}")
@@ -192,13 +190,13 @@ def decode_port_info(response: bytes) -> PortInfo:
 
 
 def decode_port_select(response: bytes) -> bool:
-    """A `DAP_Vendor2` response: whether the probe accepted the port."""
+    """Return whether a `DAP_Vendor2` response says the probe accepted the port."""
     _require(response, 2)
     return response[1] == STATUS_OK
 
 
 def decode_status(response: bytes) -> StatusReport:
-    """A `DAP_Vendor3` response."""
+    """Decode a `DAP_Vendor3` response."""
     _require(response, 2)
     if response[1] != STATUS_OK:
         raise ProtocolError(f"bad status: {response.hex()}")
@@ -228,8 +226,8 @@ def decode_status(response: bytes) -> StatusReport:
 
 
 def decode_polling(response: bytes) -> int | None:
-    """A `DAP_Vendor5` response: the polled ports as a bit mask (bit n for port n), or None
-    when the probe refused the request (a port past the last, or firmware from before the
+    """Return the polled ports in a `DAP_Vendor5` response as a bit mask (bit n for port n), or
+    None if the probe refused the request (a port past the last, or firmware without the
     command)."""
     _require(response, 2)
     if response[1] == STATUS_ERROR:
@@ -241,7 +239,7 @@ def decode_polling(response: bytes) -> int | None:
 
 
 def decode_current(response: bytes) -> CurrentReading:
-    """A `DAP_Vendor4` response."""
+    """Decode a `DAP_Vendor4` response."""
     _require(response, 2)
     if response[1] == STATUS_ERROR:
         raise ProtocolError(

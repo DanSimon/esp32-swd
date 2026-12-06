@@ -1,11 +1,7 @@
-"""A minimal CMSIS-DAP v2 host over pyusb, for driving the probe directly
-rather than through probe-rs: the tests use it to issue exactly the packets
-they mean to (sizes, batching, block lengths) and to count every ACK, so a
-failure points at the firmware rather than at a host library's retries.
-
-Only SWD is covered: JTAG-to-SWD, multidrop selection, DP power-up, word reads
-and writes through MEM-AP 0, and halting the core through DHCSR. Plus the
-probe's own vendor commands (ports, status, the current monitor, polling)."""
+"""A minimal CMSIS-DAP v2 host over pyusb that drives the probe directly, so the tests
+send exactly the packets they mean to and count every ACK, with no host library's retries
+in between. It covers SWD bring-up, MEM-AP 0 word access, halting the core, and the
+probe's vendor commands."""
 
 from __future__ import annotations
 
@@ -25,9 +21,8 @@ EP_OUT = 0x01
 EP_IN = 0x81
 # Bulk max packet size: requests and responses are split into frames this long.
 FRAME = 64
-# DAP_Info 0xFF reports 512 and the probe sends no ZLP after a response that
-# size, so read exactly that much: a longer read would wait for one. A shorter
-# response that fills whole frames still ends with a ZLP.
+# The packet size DAP_Info 0xFF reports. Read exactly this much: a response this size
+# ends with no ZLP, so a longer read would wait for one (docs/cmsis-dap.md#usb-framing).
 PACKET_SIZE = 512
 READ_LEN = PACKET_SIZE
 TIMEOUT_MS = 1000
@@ -197,7 +192,7 @@ class Current:
 
 
 def resp_name(resp: int) -> str:
-    """The response byte as text: `OK`, `WAIT`, `FAULT`, `NO_ACK`,
+    """Return the response byte as text: `OK`, `WAIT`, `FAULT`, `NO_ACK`,
     `PROTOCOL_ERROR` or the raw value."""
     if resp & PROTOCOL_ERROR:
         return "PROTOCOL_ERROR"
@@ -207,9 +202,8 @@ def resp_name(resp: int) -> str:
 
 
 def find(serial: str) -> Any:
-    """The USB device of the probe with this serial, or None. Several probes can be
-    plugged in at once, so a probe is always picked by serial, and other test
-    devices can share its VID:PID, so by manufacturer too."""
+    """Return the USB device with this serial and the esp32-swd manufacturer string
+    (see `VID`), or None."""
     import usb.core
 
     def match(dev: Any) -> bool:
@@ -222,10 +216,9 @@ def find(serial: str) -> Any:
 
 
 class Dap:
-    """An open CMSIS-DAP v2 session with the probe whose USB serial is
-    `serial`, on its bulk interface `iface` (0 unless the probe is a multiprobe
-    build, which has one per port). Use as a context manager: it claims on
-    enter and, on exit, sends DAP_Disconnect and releases the interface."""
+    """A CMSIS-DAP v2 session on bulk interface `iface` of the probe with USB serial
+    `serial`. Use as a context manager: entering claims the interface; exiting sends
+    DAP_Disconnect and releases it."""
 
     def __init__(self, serial: str, timeout_ms: int = TIMEOUT_MS, iface: int = 0) -> None:
         self.serial = serial
@@ -262,21 +255,19 @@ class Dap:
         usb.util.release_interface(self.dev, self.iface)
         usb.util.dispose_resources(self.dev)
 
-    # --- framing --------------------------------------------------------------
-
     def write_raw(self, packet: bytes) -> None:
         """Send one request as a single bulk OUT transfer of exactly its
         length, as probe-rs does (no ZLP after a whole number of frames)."""
         self.dev.write(self.ep_out, packet, timeout=self.timeout_ms)
 
     def read_raw(self, timeout_ms: int | None = None) -> bytes:
-        """Read one response (one bulk IN transfer)."""
+        """Return one response (one bulk IN transfer)."""
         data = self.dev.read(self.ep_in, READ_LEN, timeout=timeout_ms or self.timeout_ms)
         return bytes(data)
 
     def drain(self) -> int:
-        """Discard any responses still queued on the IN endpoint (after a
-        timeout, say). Returns how many were discarded."""
+        """Discard any responses still queued on the IN endpoint (after a timeout, say)
+        and return how many there were."""
         import usb.core
 
         n = 0
@@ -288,8 +279,8 @@ class Dap:
             n += 1
 
     def command(self, packet: bytes) -> bytes:
-        """Send a request and return its response, checking the command ID
-        echoes back. USB errors (a timeout) are raised as they are."""
+        """Send a request and return its response. Raise DapError if the command ID
+        doesn't echo back; USB errors (a timeout) propagate as they are."""
         self.write_raw(packet)
         resp = self.read_raw()
         if not resp:
@@ -297,8 +288,6 @@ class Dap:
         if resp[0] != packet[0]:
             raise DapError(f"response to command {resp[0]:#04x}, expected {packet[0]:#04x}")
         return resp
-
-    # --- commands -------------------------------------------------------------
 
     def info_str(self, info_id: int) -> str:
         resp = self.command(bytes([DAP_INFO, info_id]))
@@ -317,14 +306,14 @@ class Dap:
         )
 
     def port_info(self) -> tuple[int, int]:
-        """(port count, selected port)."""
+        """Return (port count, selected port)."""
         resp = self.command(bytes([DAP_VENDOR1]))
         if resp[1] != PORT_OK:
             raise DapError(f"DAP_Vendor1 failed: {resp.hex()}")
         return resp[2], resp[3]
 
     def port_select(self, port: int) -> int:
-        """Select `port`; returns the status byte (`PORT_OK`/`PORT_INVALID`)."""
+        """Select `port` and return the status byte (`PORT_OK`/`PORT_INVALID`)."""
         return self.command(bytes([DAP_VENDOR2, port]))[1]
 
     def select_port(self, port: int) -> None:
@@ -335,14 +324,14 @@ class Dap:
         time.sleep(PORT_SETTLE_S)
 
     def status(self) -> Status:
-        """The probe's status; never touches the SWD wire."""
+        """Return the probe's status; never touches the SWD wire."""
         resp = self.command(bytes([DAP_VENDOR3]))
         if len(resp) < 9:
             raise DapError(f"short DAP_Vendor3 response: {resp.hex()}")
         return Status(resp[1], resp[2], resp[3], resp[4], int.from_bytes(resp[5:9], "little"))
 
     def current(self) -> Current:
-        """The current monitor's latest reading; never touches the SWD wire."""
+        """Return the current monitor's latest reading; never touches the SWD wire."""
         resp = self.command(bytes([DAP_VENDOR4]))
         if len(resp) < CURRENT_LEN:
             raise DapError(f"short DAP_Vendor4 response: {resp.hex()}")
@@ -350,9 +339,9 @@ class Dap:
         return Current(resp[1], resp[2], sample, age, bus, current, power, len(resp))
 
     def polling(self, port: int = EVERY_PORT, action: int = POLL_REPORT) -> int | None:
-        """DAP_Vendor5: switch polling for `port` (`EVERY_PORT` for all) by
-        `action`, and return which ports are polled afterwards as a bit mask,
-        or None if the probe refused the request. Never touches the SWD wire."""
+        """Send DAP_Vendor5 `action` for `port` (`EVERY_PORT` for all) and return the
+        polled ports afterwards as a bit mask, or None if the probe refused. Never
+        touches the SWD wire."""
         resp = self.command(bytes([DAP_VENDOR5, port, action]))
         if resp[1:] == bytes([DAP_ERROR]):
             return None
@@ -361,7 +350,7 @@ class Dap:
         return int.from_bytes(resp[2:6], "little")
 
     def polled(self) -> int:
-        """Which ports are polled, as a bit mask."""
+        """Return which ports are polled, as a bit mask."""
         mask = self.polling()
         if mask is None:
             raise DapError("DAP_Vendor5 report refused: firmware without the polling switch")
@@ -371,11 +360,11 @@ class Dap:
         self.command(bytes([DAP_DISCONNECT]))
 
     def swj_clock(self, hz: int) -> int:
-        """DAP_SWJ_Clock: ask for an SWD clock of `hz`. Returns the status byte."""
+        """Ask for an SWD clock of `hz` (DAP_SWJ_Clock) and return the status byte."""
         return self.command(bytes([DAP_SWJ_CLOCK]) + hz.to_bytes(4, "little"))[1]
 
     def set_clock(self, hz: int) -> None:
-        """DAP_SWJ_Clock, raising unless the probe answers DAP_OK."""
+        """Set the SWD clock to `hz`, raising DapError unless the probe answers DAP_OK."""
         status = self.swj_clock(hz)
         if status != DAP_OK:
             raise DapError(f"DAP_SWJ_Clock {hz} Hz: status {status:#04x}")
@@ -384,10 +373,9 @@ class Dap:
         self.command(bytes([DAP_SWJ_SEQUENCE, bits & 0xFF]) + data)
 
     def swd_capture(self, cycles: int) -> int:
-        """Clock `cycles` (1 to 64) with SWDIO released, through one
-        DAP_SWD_Sequence input sequence, and return what was captured,
-        first cycle in bit 0. Like a transfer's phases, each captured bit
-        comes from the line one cycle after its own."""
+        """Clock `cycles` (1 to 64) with SWDIO released, in one DAP_SWD_Sequence input
+        sequence, and return the captured bits, first cycle in bit 0. As in a transfer,
+        each captured bit comes from the line one cycle after its own."""
         resp = self.command(bytes([DAP_SWD_SEQUENCE, 1, 0x80 | (cycles & 0x3F)]))
         if resp[1] != 0:
             raise DapError(f"DAP_SWD_Sequence failed: {resp.hex()}")
@@ -397,31 +385,31 @@ class Dap:
         self.command(bytes([DAP_WRITE_ABORT, 0]) + value.to_bytes(4, "little"))
 
     def swj_pins(self, out: int, select: int, wait_us: int = 0) -> int:
-        """DAP_SWJ_Pins: drive the `select`ed pins to their `out` levels, wait
-        up to `wait_us` for them to read so, and return every pin's level."""
+        """Drive the `select`ed pins to their `out` levels (DAP_SWJ_Pins), wait up to
+        `wait_us` for them to read so, and return every pin's level."""
         resp = self.command(bytes([DAP_SWJ_PINS, out, select]) + wait_us.to_bytes(4, "little"))
         if len(resp) != 2:
             raise DapError(f"bad DAP_SWJ_Pins response: {resp.hex()}")
         return resp[1]
 
     def pins(self) -> int:
-        """Every pin's level, through a DAP_SWJ_Pins that drives nothing."""
+        """Return every pin's level, through a DAP_SWJ_Pins that drives nothing."""
         return self.swj_pins(0, 0)
 
     def nreset(self, level: int, wait_us: int = 0) -> int:
-        """Drive nRESET: 0 asserts it, 1 releases it. Returns the pins' levels."""
+        """Drive nRESET (0 asserts it, 1 releases it) and return the pins' levels."""
         return self.swj_pins(PIN_NRESET if level else 0, PIN_NRESET, wait_us)
 
     def swd_configure(self, config: int) -> None:
-        """DAP_SWD_Configure: bits 0-1 the turnaround period less one, bit 2
-        a data phase even after WAIT or FAULT."""
+        """Send DAP_SWD_Configure: bits 0-1 are the turnaround period less one, bit 2
+        asks for a data phase even after WAIT or FAULT."""
         resp = self.command(bytes([DAP_SWD_CONFIGURE, config]))
         if resp[1] != DAP_OK:
             raise DapError(f"DAP_SWD_Configure failed: {resp.hex()}")
 
     def transfer_packet(self, ops: list[tuple[int, int | None]]) -> bytes:
-        """The DAP_Transfer request for `ops`: (request byte, value) pairs,
-        the value being None for a read."""
+        """Return the DAP_Transfer request for `ops`: (request byte, value) pairs, the
+        value None for a read."""
         body = bytearray([DAP_TRANSFER, 0, len(ops)])
         for req, value in ops:
             body.append(req)
@@ -443,7 +431,7 @@ class Dap:
         return Transfer(count, status, words)
 
     def transfer_block_read(self, req: int, count: int) -> Transfer:
-        """DAP_TransferBlock: `count` reads of one register."""
+        """Read one register `count` times in a DAP_TransferBlock."""
         resp = self.command(
             bytes([DAP_TRANSFER_BLOCK, 0]) + count.to_bytes(2, "little") + bytes([req])
         )
@@ -455,7 +443,7 @@ class Dap:
         return Transfer(done, resp[3], words)
 
     def transfer_block_write(self, req: int, words: list[int]) -> Transfer:
-        """DAP_TransferBlock: one write of each of `words` to one register."""
+        """Write each of `words` to one register in a DAP_TransferBlock."""
         body = b"".join(w.to_bytes(4, "little") for w in words)
         resp = self.command(
             bytes([DAP_TRANSFER_BLOCK, 0]) + len(words).to_bytes(2, "little") + bytes([req]) + body
@@ -464,10 +452,8 @@ class Dap:
             raise DapError(f"bad DAP_TransferBlock write response: {resp.hex()}")
         return Transfer(int.from_bytes(resp[1:3], "little"), resp[3])
 
-    # --- SWD bring-up and memory ---------------------------------------------
-
     def jtag_to_swd(self) -> None:
-        """Line reset, the JTAG-to-SWD select sequence, line reset, idle."""
+        """Send a line reset, the JTAG-to-SWD select sequence, a line reset and idle."""
         self.swj_sequence(56, b"\xff" * 7)
         self.swj_sequence(16, b"\x9e\xe7")
         self.swj_sequence(56, b"\xff" * 7)
@@ -475,21 +461,20 @@ class Dap:
 
     def select_multidrop(self, targetsel: int) -> None:
         """Wake a dormant multidrop DP and select the one whose TARGETID is
-        `targetsel`: line reset, JTAG-to-dormant, selection alert, SWD
-        activation, line reset and idle, then the TARGETSEL write as a raw
-        sequence, its ACK phase released (no DP drives it). The bits
-        probe-rs sends. A value no DP matches deselects them all."""
+        `targetsel`, with the bits probe-rs sends (docs/swd-driver.md#swd-multidrop).
+        A value no DP matches deselects them all."""
         bits: list[int] = []
 
         def push(value: int, count: int) -> None:
             bits.extend((value >> i) & 1 for i in range(count))
 
-        push(0x7_FFFF_FFFF_FFFF, 51)
-        push(0x33BB_BBBA, 31)
+        push(0x7_FFFF_FFFF_FFFF, 51)  # line reset
+        push(0x33BB_BBBA, 31)  # JTAG-to-dormant
         push(0xFF, 8)
-        push(0x19BC_0EA2_E3DD_AFE9_8685_2D95_6209_F392, 128)
-        push(0x1A0, 12)
-        push(0x7_FFFF_FFFF_FFFF, 54)  # the last 3 low: idle
+        push(0x19BC_0EA2_E3DD_AFE9_8685_2D95_6209_F392, 128)  # selection alert
+        push(0x1A0, 12)  # SWD activation
+        push(0x7_FFFF_FFFF_FFFF, 54)  # line reset, the last 3 low: idle
+        # The TARGETSEL write's header, then its ACK phase released: no DP drives it.
         push(0x1F99, 13)
         push(targetsel, 32)
         push(targetsel.bit_count() & 1, 1)
@@ -501,12 +486,10 @@ class Dap:
             self.swj_sequence(len(piece), value.to_bytes((len(piece) + 7) // 8, "little"))
 
     def read_dpidr(self) -> int:
-        """Connect, switch the wire to SWD and read DPIDR, touching nothing
-        past the DP: it answers on a board whose debug port is closed, where
-        `attach` fails. Tries each of `MULTIDROP_TARGETS` first, then a plain
-        JTAG-to-SWD switch. The order matters on an RP2040: after a line reset
-        alone, writes can reach its Rescue DP, where `attach`'s power-up request
-        holds the whole chip in reset."""
+        """Connect, switch the wire to SWD and return DPIDR, touching nothing past the
+        DP, so it works on a board whose debug port is closed, where `attach` fails.
+        Tries each of `MULTIDROP_TARGETS` before a plain JTAG-to-SWD switch; that
+        order matters (README.md#boards)."""
         self.connect()
         self.transfer_configure()
         for targetsel in MULTIDROP_TARGETS:
@@ -518,8 +501,8 @@ class Dap:
         return self.dp_read(DP_R_DPIDR)
 
     def attach(self) -> int:
-        """Connect, switch the wire to SWD, power the DP up and set MEM-AP 0
-        up for word reads. Returns DPIDR."""
+        """Connect, switch the wire to SWD, power the DP up, set MEM-AP 0 up for word
+        access and return DPIDR."""
         dpidr = self.read_dpidr()
         self.write_abort()
         self.expect_ok(
@@ -536,16 +519,15 @@ class Dap:
         return dpidr
 
     def lock_out(self) -> bool:
-        """Send a request with bad parity: whether the DP then stays silent
+        """Send a request with bad parity and return whether the DP then stays silent
         until a line reset, as a DPv2 one does. Leaves it locked out if so."""
         self.swj_sequence(16, bytes([BAD_PARITY_READ, 0x00]))
         return not self.transfer([(DP_R_DPIDR, None)]).ok
 
     def resync(self) -> None:
-        """Get requests and responses back in step after a timeout: send a
-        short DAP_Info, which either completes a request the probe is still
-        collecting frames for or gets its own reply, then drain whatever
-        came back."""
+        """Get requests and responses back in step after a timeout. A short DAP_Info
+        either completes a request the probe is still collecting frames for or gets its
+        own reply; whatever comes back is then drained."""
         import usb.core
 
         try:
@@ -556,10 +538,10 @@ class Dap:
         self.drain()
 
     def reconfigure(self) -> None:
-        """Re-send SET_CONFIGURATION to the already-configured probe, as a
-        host calling libusb's set_configuration() does. The host resets its
-        bulk data toggles to DATA0, so the probe must reset its own. Linux
-        refuses it while another handle holds any of the probe's interfaces."""
+        """Re-send SET_CONFIGURATION to the configured probe, as libusb's
+        set_configuration() does; the host resets its bulk data toggles to DATA0, so
+        the probe must reset its own. Linux refuses it while another handle holds any
+        of the probe's interfaces."""
         import usb.util
 
         usb.util.release_interface(self.dev, self.iface)
@@ -567,14 +549,13 @@ class Dap:
         usb.util.claim_interface(self.dev, self.iface)
 
     def port_reset(self) -> None:
-        """Reset the probe's USB port: a bus reset puts both sides' data
-        toggles back in step, whatever state they were left in. On a
-        multiprobe build it resets every interface's session."""
+        """Reset the probe's USB port, which puts both sides' data toggles back in
+        step. On a multiprobe build it ends every interface's session."""
         self.dev.reset()
 
     def recover(self) -> int:
-        """After a failed transfer: resync the USB framing, clear the DP's
-        sticky errors and bring the wire up again. Returns DPIDR."""
+        """Recover from a failed transfer: resync the USB framing, clear the DP's
+        sticky errors, bring the wire up again and return DPIDR."""
         self.resync()
         return self.attach()
 
@@ -600,8 +581,8 @@ class Dap:
         self.expect_ok(x, f"write {addr:#010x}")
 
     def halt(self) -> None:
-        """Halt the core (C_DEBUGEN + C_HALT) and wait for it to report halted:
-        S_HALT follows the write by a few reads on a Cortex-M33 (nRF54L15)."""
+        """Halt the core (C_DEBUGEN + C_HALT) and wait up to `HALT_POLLS` DHCSR reads
+        for S_HALT, which can lag the write. Raise DapError if it never comes."""
         self.write_word(DHCSR, DHCSR_KEY | DHCSR_C_DEBUGEN | DHCSR_C_HALT)
         for _ in range(HALT_POLLS):
             if self.is_halted():
@@ -620,7 +601,7 @@ class Dap:
         return bool(self.read_word(DHCSR) & DHCSR_S_HALT)
 
     def reset_target(self) -> int:
-        """DAP_ResetTarget; returns its Execute byte: 1 if the probe pulsed
+        """Send DAP_ResetTarget and return its Execute byte: 1 if the probe pulsed
         nRESET, 0 if the port has no nRESET line."""
         resp = self.command(bytes([DAP_RESET_TARGET]))
         if len(resp) < 3 or resp[1] != 0:
@@ -628,9 +609,9 @@ class Dap:
         return resp[2]
 
     def read_block(self, addr: int, count: int) -> Transfer:
-        """`count` words from `addr` (within one 1 KiB TAR block): a TAR write,
-        then one DAP_TransferBlock of DRW reads. Returns the block response,
-        or the TAR write's if that failed."""
+        """Read `count` words from `addr` in one DAP_TransferBlock. Return the block
+        response, or the TAR write's if that failed. Raise ValueError if the words
+        cross a 1 KiB TAR block."""
         if addr // TAR_INC_BLOCK != (addr + 4 * count - 1) // TAR_INC_BLOCK:
             raise ValueError(f"{count} words at {addr:#x} cross a 1 KiB TAR block")
         tar = self.transfer([(AP_W_TAR, addr)])

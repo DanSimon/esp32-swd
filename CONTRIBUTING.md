@@ -90,14 +90,29 @@ what each check covers.
 
 - Every feature combination builds warning-free. There are no blanket
   `#![allow(dead_code)]` attributes, so an unused item is a real signal.
-- Docs and comments describe what the code is and why it is that way, not how it got
-  there: no change history or bug-hunt stories, which belong in commit messages. A
-  measured value says how it was measured.
 - Chip-specific code is fine where a target needs it, kept to the smallest piece that does
   the job: a TARGETSEL the poll tries, a boot block the hardware tests write. The CMSIS-DAP
   command handlers stay one implementation for every target.
+
+### Comments and docstrings
+
 - Each source file starts with a one- or two-sentence summary of what it holds (in Rust,
-  a `//!` doc comment), and each top-level item has a doc comment.
+  a `//!` doc comment). Each public item has a doc comment; a small private helper may go
+  without one.
+- One home per fact: explain a mechanism once, at the code that has the constraint or in
+  `docs/`, and point to it from everywhere else ("see docs/swd-driver.md").
+- Docstrings give the contract, not the steps: what it returns or guarantees and what it
+  raises. They start with a verb or a full sentence, and don't just restate the name.
+- A test's docstring says what it proves, in a sentence or two. A test module's docstring
+  doesn't summarize its tests.
+- State the constraint, not the alternative you rejected. Name an alternative only when
+  it's a tempting regression, in one clause: "not `Flex::new`: it floats the pad".
+- A measurement becomes a requirement: "≥20 ms; a switch can take that long to settle",
+  not "seen up to 20 ms". Board- and chip-specific observations go in `docs/`.
+- Describe what the code is and why, not how it got there: no change history, debugging
+  stories or time-relative words ("currently", "recent", "the bug"); those belong in
+  commit messages and pull requests. Give a date or version where one matters.
+- Plain sentences: no banner dividers and no all-caps emphasis.
 
 ## Hardware
 

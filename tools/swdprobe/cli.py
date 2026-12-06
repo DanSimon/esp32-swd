@@ -41,8 +41,9 @@ class Group(click.Group):
 @click.pass_context
 def cli(ctx: click.Context, serial: str | None) -> None:
     """Manage esp32-swd probes: find them, read their status and current monitor, switch target
-    ports and background polling, and reboot them into update mode. On a probe with one interface per port (a multiprobe build), each
-    port is its own probe-rs probe, and `info` lists their selectors."""
+    ports and background polling, and reboot them into update mode. On a probe with one
+    interface per port (a multiprobe build), each port is its own probe-rs probe, and `info`
+    lists their selectors."""
     ctx.obj = serial
 
 
@@ -109,7 +110,7 @@ class PortStatus:
 
 
 def port_statuses(probe: Probe, count: int) -> list[PortStatus]:
-    """Each port of a `multiprobe` probe, asked through its own interface."""
+    """Return each port of a `multiprobe` probe, asked through its own interface."""
     found = []
     for port in range(count):
         try:
@@ -121,7 +122,7 @@ def port_statuses(probe: Probe, count: int) -> list[PortStatus]:
 
 
 def target_text(status: Status) -> str:
-    """A status's target, such as `present, DPIDR 0x2BA01477`."""
+    """Describe a status's target, such as `present, DPIDR 0x2BA01477`."""
     target = status.target.name.lower()
     if status.target is TargetState.PRESENT:
         target += f", DPIDR {status.dpidr:#010X}".replace("0X", "0x")
@@ -131,8 +132,8 @@ def target_text(status: Status) -> str:
 
 
 def probe_polling(probe: Probe, status: Status) -> list[bool]:
-    """Whether each port is polled. Firmware that can't switch polling polls every port exactly
-    when its build has `poll`."""
+    """Return whether each port is polled. Firmware that can't switch polling polls every port
+    exactly when its build has `poll`."""
     try:
         return probe.polling()
     except FirmwareTooOld:
@@ -140,7 +141,7 @@ def probe_polling(probe: Probe, status: Status) -> list[bool]:
 
 
 def polling_text(polling: list[bool]) -> str:
-    """`on`, `off`, or which ports are which, such as `on for ports 0, 2, off for port 1`."""
+    """Describe polling as `on`, `off`, or per port, such as `on for ports 0, 2, off for port 1`."""
     if all(polling):
         return "on"
     if not any(polling):
@@ -156,8 +157,8 @@ def polling_text(polling: list[bool]) -> str:
 def status_dict(
     probe: Probe, status: Status, polling: list[bool], ports: list[PortStatus] | None = None
 ) -> dict[str, Any]:
-    """The JSON form of `info`. A `multiprobe` probe has `ports` (one entry per interface) in
-    place of a selected port's target. `polling` has one entry per port."""
+    """Return the JSON form of `info`. A `multiprobe` probe has `ports` (one entry per
+    interface) in place of a selected port's target. `polling` has one entry per port."""
     info: dict[str, Any] = {
         "serial": probe.serial,
         "usb_path": probe.usb_path,
@@ -193,7 +194,7 @@ def status_dict(
 def info_lines(
     probe: Probe, status: Status, polling: list[bool], ports: list[PortStatus] | None = None
 ) -> list[tuple[str, str]]:
-    """The (label, value) lines of `info`."""
+    """Return the (label, value) lines of `info`."""
     features = [
         name
         for name, on in [
@@ -250,7 +251,7 @@ def info(serial: str | None, as_json: bool) -> None:
 
 
 def current_dict(stats: CurrentStats) -> dict[str, Any]:
-    """The JSON form of `current`."""
+    """Return the JSON form of `current`."""
     return {
         "monitor": "ok",
         "samples": len(stats.readings),
@@ -272,7 +273,7 @@ def current_dict(stats: CurrentStats) -> dict[str, Any]:
 
 
 def current_lines(stats: CurrentStats) -> list[tuple[str, str]]:
-    """The (label, value) lines of `current`."""
+    """Return the (label, value) lines of `current`."""
     c = stats.current_ma
     current = f"{c.mean:.4f} mA"
     if len(stats.readings) == 1:

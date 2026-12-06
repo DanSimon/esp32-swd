@@ -1,9 +1,8 @@
 """The public API: finding probes, and `Probe`, which reads a probe's status and current monitor,
 switches its background polling, gets a target port ready for probe-rs and reboots the probe
-into update mode. A `Probe` is an identity rather than an
-open device, so each call claims a USB interface and releases it, and probe-rs can run straight
-after. On a `multiprobe` build each port is its own CMSIS-DAP interface, which a call claims in
-place of switching ports."""
+into update mode. A `Probe` is an identity rather than an open device, so each call claims a USB
+interface and releases it, and probe-rs can run straight after. On a `multiprobe` build each
+port is its own CMSIS-DAP interface, which a call claims in place of switching ports."""
 
 from __future__ import annotations
 
@@ -63,8 +62,8 @@ SERIAL_ENV = "SWDPROBE_SERIAL"
 POLL_S = 0.05
 # How long after enumerating Linux may take to bind the tty.
 TTY_TIMEOUT_S = 1.0
-# How long a newly selected board's wire takes to settle. A first SWD transfer sooner than this
-# can fail with a parity error (seen up to 20 ms after a switch), which would land on probe-rs.
+# Wait after a port switch before handing the port to probe-rs: ≥20 ms, since a switched wire can
+# take that long to settle and an earlier first transfer can fail with a parity error.
 PORT_SETTLE_S = 0.1
 
 
@@ -104,7 +103,7 @@ class Summary:
 
     @classmethod
     def of(cls, values: list[float]) -> Summary:
-        """The summary of `values`, which must not be empty."""
+        """Summarize `values`, which must not be empty."""
         return cls(
             mean=statistics.fmean(values),
             min=min(values),
@@ -126,19 +125,19 @@ class CurrentStats:
 
 
 def _no_monitor(serial: str, monitor: MonitorState) -> NoCurrentMonitor:
-    """The error for a reading without values."""
+    """Return the error for a reading without values."""
     if monitor is MonitorState.NONE:
         return NoCurrentMonitor(f"probe {serial} has no current monitor in this build", False)
     return NoCurrentMonitor(f"the current monitor's chip on probe {serial} isn't answering", True)
 
 
 def _bits(mask: int, count: int) -> list[bool]:
-    """Bits 0 to `count - 1` of `mask`."""
+    """Return bits 0 to `count - 1` of `mask`."""
     return [bool(mask >> n & 1) for n in range(count)]
 
 
 def _lock_dir() -> Path:
-    """Where lock files live, created if need be."""
+    """Return the lock-file directory, creating it if need be."""
     runtime = os.environ.get("XDG_RUNTIME_DIR")
     if runtime:
         path = Path(runtime) / "swdprobe"
@@ -206,7 +205,7 @@ class Probe:
         ]
 
     def __repr__(self) -> str:
-        """The probe's serial, USB path and interface count."""
+        """Show the probe's serial, USB path and interface count."""
         return (
             f"Probe(serial={self.serial!r}, usb_path={self.usb_path!r}, "
             f"interfaces={self.interfaces})"
@@ -214,14 +213,14 @@ class Probe:
 
     @property
     def multiprobe(self) -> bool:
-        """One CMSIS-DAP interface per port, so nothing switches ports."""
+        """Whether the probe has one CMSIS-DAP interface per port, so nothing switches ports."""
         return self.interfaces > 1
 
     def port_selector(self, port: int) -> str:
-        """The probe-rs selector reaching `port`: `1209:0001-<port>:<serial>` on a `multiprobe`
-        probe, else the bare `1209:0001:<serial>`, which reaches the selected port. probe-rs
-        asks which interface to use on a bare selector matching several, and fails without a
-        terminal, so a `multiprobe` probe always needs the interface."""
+        """Return the probe-rs selector reaching `port`: `1209:0001-<port>:<serial>` on a
+        `multiprobe` probe (a bare selector would make probe-rs prompt for the interface), else
+        `1209:0001:<serial>`, which reaches the selected port. Raises `InvalidPort` on a
+        `multiprobe` probe without that port."""
         ids = f"{device.USB_VID:04x}:{device.USB_PID:04x}"
         if self.multiprobe:
             self._check_port(port)
@@ -254,9 +253,9 @@ class Probe:
 
     @contextmanager
     def _session(self, port: int | None) -> Iterator[Session]:
-        """A claimed session for a call about `port`. On a `multiprobe` probe that is the port's
-        own interface, or any free one for None. Elsewhere it is interface 0, and a `port` other
-        than the selected one raises `InvalidPort`, since the answer would be about another
+        """Yield a claimed session for a call about `port`: on a `multiprobe` probe the port's
+        own interface, or any free one for None; elsewhere interface 0, raising `InvalidPort`
+        for a `port` other than the selected one, since the answer would be about another
         board."""
         if self.multiprobe:
             if port is not None:
@@ -273,9 +272,9 @@ class Probe:
             yield session
 
     def status(self, port: int | None = None) -> Status:
-        """The probe's build, ports and the target on `port`. On a `multiprobe` probe, None asks
-        through any free interface, and the target is that interface's port; elsewhere `port`
-        must be None or the selected port."""
+        """Return the probe's build, ports and the target on `port`. On a `multiprobe` probe,
+        None asks through any free interface, and the target is that interface's port; elsewhere
+        `port` must be None or the selected port."""
         with self._session(port) as session:
             report = decode_status(session.command(encode_status()))
             version = decode_info_string(session.command(encode_info(INFO_FIRMWARE_VERSION)))
@@ -297,8 +296,8 @@ class Probe:
         )
 
     def _polled_mask(self, session: Session) -> int:
-        """Which ports are polled, as a bit mask. Raises `FirmwareTooOld` on firmware from
-        before `DAP_Vendor5`, which refuses even a report on every port."""
+        """Return which ports are polled, as a bit mask. Raises `FirmwareTooOld` on firmware
+        without `DAP_Vendor5`."""
         mask = decode_polling(session.command(encode_polling(None, PollAction.REPORT)))
         if mask is None:
             raise self._no_polling_command()
@@ -311,7 +310,7 @@ class Probe:
         )
 
     def _port_polled(self, session: Session, port: int, report: StatusReport) -> bool:
-        """Whether `port` is polled. Firmware from before `DAP_Vendor5` polls exactly when its
+        """Return whether `port` is polled. Firmware without `DAP_Vendor5` polls exactly when its
         build has `poll`."""
         try:
             return bool(self._polled_mask(session) >> port & 1)
@@ -319,18 +318,17 @@ class Probe:
             return report.poll
 
     def polling(self) -> list[bool]:
-        """Whether each port is polled, through any free interface. Raises `FirmwareTooOld` on
-        firmware that can't switch polling."""
+        """Return whether each port is polled, asking through any free interface. Raises
+        `FirmwareTooOld` on firmware that can't switch polling."""
         with self._session(None) as session:
             count = decode_port_info(session.command(encode_port_info())).count
             return _bits(self._polled_mask(session), count)
 
     def set_polling(self, on: bool, port: int | None = None) -> list[bool]:
         """Turn the background poll on or off for `port`, or for every port with None, and
-        return whether each port is polled afterwards. Goes through any free interface and takes
-        no lock: a debugger's session keeps the poll off its port anyway. With polling off the
-        probe leaves the port's wire alone and its target reads unknown. Not saved: every boot
-        starts from the build's default. Raises `InvalidPort` past the last port and
+        return whether each port is polled afterwards. Takes no lock and goes through any free
+        interface, since a debugger's session keeps the poll off its port anyway. The setting
+        lasts until the probe reboots. Raises `InvalidPort` past the last port and
         `FirmwareTooOld` on firmware that can't switch polling."""
         action = PollAction.ON if on else PollAction.OFF
         with self._session(None) as session:
@@ -343,8 +341,8 @@ class Probe:
         return _bits(mask, count)
 
     def ports(self) -> PortInfo:
-        """The number of target ports and the selected one (on a `multiprobe` probe, the port of
-        whichever interface answered)."""
+        """Return the number of target ports and the selected one (on a `multiprobe` probe, the
+        port of whichever interface answered)."""
         with self._session(None) as session:
             return decode_port_info(session.command(encode_port_info()))
 
@@ -395,8 +393,8 @@ class Probe:
     def wait_for_target(self, timeout: float = 2.0, port: int | None = None) -> int:
         """Wait for the poll task to see a target on `port` and return its DPIDR. `port` is as
         for `status`, except that None means port 0 on a `multiprobe` probe. Raises
-        `TargetNotFound` on timeout, or at once on a port with polling off. The poll task selects
-        only the multidrop DPs it knows (the RP2040's), so skip this on other multidrop targets."""
+        `TargetNotFound` on timeout, or at once on a port with polling off. Multidrop targets
+        the poll task doesn't know never read present (see docs/known-issues.md)."""
         if self.multiprobe and port is None:
             port = 0
         deadline = time.monotonic() + timeout
@@ -418,20 +416,18 @@ class Probe:
             time.sleep(POLL_S)
 
     def current(self) -> CurrentReading:
-        """The current monitor's latest reading, through any free interface. A build without a
-        monitor, or one whose chip isn't answering, reads as such (see `CurrentReading`) rather
-        than raising. On a probe with one interface, this can't be read while a debugger holds
-        it. The probe takes a new reading about every 0.3 s."""
+        """Return the current monitor's latest reading, asking through any free interface. A
+        missing or silent monitor reads as such (see `CurrentReading`) rather than raising. On a
+        probe with one interface, raises `ProbeBusy` while a debugger holds it."""
         with self._session(None) as session:
             return decode_current(session.command(encode_current()))
 
     def sample_current(
         self, samples: int = 1, interval: float = 0.0, timeout: float = 3.0
     ) -> CurrentStats:
-        """Take `samples` distinct readings, each a new one from the probe (its sample count
-        changed) and taken at least `interval` seconds after the one before (0 takes every
-        reading as the probe produces it), and summarize them. The first may be up to one
-        reading period old. The interface is claimed for each read only, so a debugger can
+        """Take `samples` distinct readings, each at least `interval` seconds after the one
+        before (0 takes every reading the probe makes), and summarize them. The first may be up
+        to one reading period old. Claims the interface for each read only, so a debugger can
         take it in between. Raises `NoCurrentMonitor` when the probe has no reading, at the
         start or during the run, and `ProbeTimeout` when no new reading turns up within
         `timeout` seconds."""
@@ -472,12 +468,11 @@ class Probe:
     def enter_bootloader(self, timeout: float = 5.0) -> UpdateDevice:
         """Reboot into update mode and return the device the probe became.
 
-        Succeeds only once that device has enumerated: the reply alone proves nothing, since a
-        probe that resets promptly may never deliver it, and a timeout can also mean the
-        command was never received. The selected port returns to 0 with the reboot, and this
-        `Probe` doesn't apply any more. On a `multiprobe` probe the reboot ends every port's session,
-        so it also needs every port's lock. `espflash reset` brings the probe back without
-        flashing.
+        Returns only once that device has enumerated, since the reply alone proves nothing (see
+        `Session.command_rebooting`). The selected port returns to 0 with the reboot, and this
+        `Probe` doesn't apply any more. On a `multiprobe` probe the reboot ends every port's
+        session, so it also takes every port's lock. `espflash reset` brings the probe back
+        without flashing.
         """
         with ExitStack() as locks:
             locks.enter_context(self._locked())
@@ -512,7 +507,7 @@ class Probe:
         return match
 
     def _no_update_device(self, timeout: float) -> str:
-        """Why no update-mode device appeared, as far as the bus can tell."""
+        """Describe why no update-mode device appeared, as far as the bus can tell."""
         if any(d.serial == self.serial for d in device.list_probe_devices()):
             return f"probe {self.serial} did not reset: it is still in CMSIS-DAP mode"
         return (
@@ -522,20 +517,20 @@ class Probe:
 
 
 def list_probes() -> list[Probe]:
-    """The probes running this firmware in CMSIS-DAP mode. Reads USB descriptors only, so it
-    works while another host is attached."""
+    """Return the probes running this firmware in CMSIS-DAP mode. Reads USB descriptors only,
+    so it works while another host is attached."""
     return [Probe(d.serial, d.usb_path, d.interfaces) for d in device.list_probe_devices()]
 
 
 def list_update_devices() -> list[UpdateDevice]:
-    """The USB-Serial-JTAG devices on the bus. These are listed apart from probes because any
-    ESP32-S3 in that mode looks the same, so a spare dev board could be one."""
+    """Return the USB-Serial-JTAG devices on the bus. They aren't necessarily probes: any
+    ESP32-S3 in that mode looks the same."""
     return device.list_update_devices()
 
 
 def find_probe(serial: str | None = None) -> Probe:
-    """The probe with this serial, or `$SWDPROBE_SERIAL` if none is passed, or else the only
-    probe. Raises `ProbeNotFound` if nothing matches and `AmbiguousProbe` if several do."""
+    """Return the probe with this serial, or `$SWDPROBE_SERIAL` if none is passed, or else the
+    only probe. Raises `ProbeNotFound` if nothing matches and `AmbiguousProbe` if several do."""
     serial = serial or os.environ.get(SERIAL_ENV)
     probes = list_probes()
     if serial:

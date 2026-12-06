@@ -1,8 +1,7 @@
-"""What the probe says about itself, read raw through dap.py: its MAC-derived
-serial, firmware version and DAP_Vendor3 status. The target state comes from
-the poll task, which the rig leaves on for every port, so these tests wait for
-it to settle rather than assume a reading is fresh. Also that each board is in
-the state the rig put it in (`known_state`)."""
+"""Tests what the probe reports about itself and its targets, read raw through dap.py.
+
+The target state comes from the poll task, so tests wait for it to settle rather than assume
+a reading is fresh."""
 
 import re
 import time
@@ -14,12 +13,12 @@ from .rigs import Bench
 
 pytestmark = pytest.mark.status
 
-# Long enough for several polls, which run every 100 ms.
+# Long enough for several polls (see docs/vendor-commands.md for their interval).
 SETTLE_S = 2.0
 
 
 def wait_for_target(p: dap.Dap, state: int, timeout: float = SETTLE_S) -> dap.Status | None:
-    """Poll DAP_Vendor3 until the target reads `state`; None if it never does."""
+    """Return the first DAP_Vendor3 status whose target reads `state`, or None on timeout."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         status = p.status()
@@ -30,8 +29,7 @@ def wait_for_target(p: dap.Dap, state: int, timeout: float = SETTLE_S) -> dap.St
 
 
 def test_serial(probe: Bench) -> None:
-    """The USB descriptor and DAP_Info report the same serial, the chip's MAC
-    as 12 uppercase hex digits."""
+    """The USB descriptor and DAP_Info report the same serial, a MAC in uppercase hex."""
     with probe.dap() as p:
         usb_serial = p.dev.serial_number
         assert usb_serial == p.info_str(dap.INFO_SERIAL), "USB and DAP_Info serials differ"
@@ -46,10 +44,8 @@ def test_firmware_version(probe: Bench) -> None:
 
 
 def test_layout(probe: Bench) -> None:
-    """DAP_Vendor3 answers OK with layout 2, its port-mode bits are the rig's
-    build, and the port count is the inventory's. The per-port LED strip bit
-    is set on the multiport builds when they have the Neopixel, and never on
-    single-port."""
+    """DAP_Vendor3's layout, build bits and per-port LED bit match the rig, and the port count
+    matches the inventory."""
     with probe.dap() as p:
         status = p.status()
         count, _ = p.port_info()
@@ -68,9 +64,8 @@ def test_layout(probe: Bench) -> None:
 
 
 def test_known_state(probe: Bench) -> None:
-    """On each port, flash holds the suite's image and the core is running
-    it, neither halted nor in lockup: the state the rig puts each board in
-    before its first test."""
+    """Each board is in the known state: running the suite's image, neither halted nor locked
+    up."""
     for port in probe.ports:
         with probe.dap(port.index) as p:
             p.attach()
@@ -79,8 +74,8 @@ def test_known_state(probe: Bench) -> None:
 
 
 def test_target_present(probe: Bench) -> None:
-    """On each port, the board reads present with its DPIDR, unknown during a
-    host session, and present again once the session ends."""
+    """Each board reads present with its DPIDR, unknown during a host session, and present
+    again after it."""
     for port in probe.ports:
         with probe.dap(port.index) as p:
             present = wait_for_target(p, dap.TARGET_PRESENT)
@@ -101,9 +96,9 @@ def test_target_present(probe: Bench) -> None:
 
 @pytest.mark.ports
 def test_port_switch(lines_probe: Bench) -> None:
-    """Switching ports drops what was known about the old board: its DPIDR is
-    never reported from the new port, which reads its own board. Needs a pair
-    of ports whose DPIDRs differ, to tell the two boards apart."""
+    """In lines mode, a port switch never reports the old board's DPIDR for the new port.
+
+    Needs two ports whose DPIDRs differ, to tell the boards apart."""
     bench = lines_probe
     pairs = [
         (a, next(b for b in bench.ports if b.dpidr != a.dpidr))
@@ -135,10 +130,7 @@ def test_port_switch(lines_probe: Bench) -> None:
 
 
 def test_sessions_are_per_port(multiprobe_probe: Bench) -> None:
-    """On a multiprobe build a host session belongs to its own interface: while
-    one port's session is connected that port reads unknown and every other
-    port keeps reading present with its own DPIDR, and once that session
-    disconnects (with the others still held) the port reads present again."""
+    """On multiprobe, a host session and its target state belong to its own interface alone."""
     bench = multiprobe_probe
     for held in bench.ports:
         with bench.dap(held.index) as p:

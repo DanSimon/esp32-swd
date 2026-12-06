@@ -14,12 +14,8 @@ use static_cell::StaticCell;
 
 use crate::dap::{Probe, SESSIONS, commands};
 
-/// USB vendor ID: pid.codes (`1209`).
-///
-/// `1209:0001` is pid.codes' shared test PID, for private testing only. It is not unique,
-/// so other test devices may use it too, and it must not be used on any device that is
-/// redistributed, sold or manufactured: such a device needs its own VID/PID here (and in
-/// `tools/swdprobe/device.py`, `tools/70-esp32-swd.rules` and `hwtests/dap.py`).
+/// USB vendor ID: pid.codes. With `PID`, a shared test ID for private testing only; a
+/// device that's given away or sold needs its own (see docs/cmsis-dap.md#usb-identity).
 const VID: u16 = 0x1209;
 /// USB product ID: pid.codes' shared test PID (see `VID`).
 const PID: u16 = 0x0001;
@@ -46,8 +42,8 @@ const IFACE_NAMES: [&str; SESSIONS] = {
     names
 };
 
-/// The probe's serial number: the chip's base MAC as 12 uppercase hex digits, so
-/// probes can be told apart. Formats it into static storage, so call this once.
+/// Returns the probe's serial number: the chip's base MAC as 12 uppercase hex digits.
+/// Formats it into static storage, so call it once.
 pub fn serial() -> &'static str {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     static SERIAL: StaticCell<[u8; 12]> = StaticCell::new();
@@ -84,15 +80,10 @@ impl Handler for DeviceHandler {
     }
 }
 
-// Reset the bulk endpoints' data toggles to DATA0, as every SET_CONFIGURATION
-// requires. The OTG driver re-enables the endpoints without doing so, so a host
-// that re-sends SET_CONFIGURATION to the configured probe (Linux does, on every
-// libusb set_configuration()) resets its own toggles but not ours. After an odd
-// number of packets each side then discards the other's as retransmissions, and
-// the probe answers nothing until a bus reset.
-//
-// Called from `Handler::configured`, after the driver has re-enabled the
-// endpoints and before the request's status stage, so no bulk packet is in flight.
+/// Resets the bulk endpoints' data toggles to DATA0, as every SET_CONFIGURATION requires
+/// and the OTG driver doesn't do (see docs/cmsis-dap.md#usb-framing). Call it from
+/// `Handler::configured`: the driver has re-enabled the endpoints and the request's
+/// status stage hasn't run, so no bulk packet is in flight.
 fn reset_data_toggles(ep_out: usize, ep_in: usize) {
     let regs = esp_hal::peripherals::USB0::regs();
     // out_ep(n) / in_ep(n) count from endpoint 1.
@@ -111,7 +102,7 @@ type Iface<'d, D> = (
     <D as Driver<'d>>::EndpointIn,
 );
 
-/// Add one vendor-class (FF/00/00) function with a single interface and a bulk OUT/IN
+/// Adds one vendor-class (FF/00/00) function with a single interface and a bulk OUT/IN
 /// pair, as probe-rs expects of a CMSIS-DAP v2 interface.
 fn add_interface<'d, D: Driver<'d>>(builder: &mut Builder<'d, D>) -> Iface<'d, D> {
     let idx = builder.string();
@@ -123,8 +114,8 @@ fn add_interface<'d, D: Driver<'d>>(builder: &mut Builder<'d, D>) -> Iface<'d, D
     (idx, ep_out, ep_in)
 }
 
-/// Run the USB device with one CMSIS-DAP v2 interface per session, each served by its
-/// own packet loop. Returns only to reboot into the bootloader, and doesn't return then.
+/// Runs the USB device with one CMSIS-DAP v2 interface per session, each served by its
+/// own packet loop. Never returns: a request for update mode resets the chip.
 pub async fn usb_task(
     usb0: esp_hal::peripherals::USB0<'static>,
     dp: esp_hal::peripherals::GPIO20<'static>,
@@ -173,9 +164,8 @@ pub async fn usb_task(
 
     let mut usb = builder.build();
 
-    // Run the USB device and the packet loops concurrently. A packet loop returns only
-    // when a bootloader command is received; usb.run() never returns (!). On that
-    // request, fall through, disable USB cleanly, then reset.
+    // Only a packet loop can finish (on a request for update mode); then disable USB
+    // cleanly before the reset.
     let mut session = 0;
     let loops = ifaces.map(|(_, ep_out, ep_in)| {
         let l = packet_loop(ep_out, ep_in, probe, session);
@@ -187,8 +177,8 @@ pub async fn usb_task(
     crate::bootloader::set_and_reset()
 }
 
-/// Serve CMSIS-DAP requests on one interface's bulk endpoints, as `session`, locking
-/// `probe` per command. Returns only when a request asks to reboot into the bootloader.
+/// Serves CMSIS-DAP requests on one interface's bulk endpoints, as `session`, locking
+/// `probe` per command. Returns only when a request asks for update mode.
 async fn packet_loop(
     mut ep_out: impl EndpointOut,
     mut ep_in: impl EndpointIn,
@@ -205,13 +195,10 @@ async fn packet_loop(
         loop {
             resp.clear();
 
-            // Accumulate a full CMSIS-DAP packet, which may span multiple
-            // 64-byte USB bulk frames. It ends on a short frame (< 64), or on
-            // a full one once the bytes so far make up a whole command:
-            // probe-rs sends no ZLP after a request that fills its last frame,
-            // so waiting for a short frame would stall that request until the
-            // next one arrived and was merged into it. A host that does send
-            // the ZLP gets it read as an empty packet, which is ignored.
+            // A request may span several bulk frames. It ends on a short frame, or on a
+            // full one once it holds a whole command: probe-rs sends no ZLP after a
+            // request that fills its last frame. A ZLP a host does send reads as an
+            // empty request, which is ignored.
             let mut n = 0usize;
             let packet_ok = 'read: loop {
                 let chunk = (req_buf.len() - n).min(BULK_MPS as usize);
@@ -239,17 +226,15 @@ async fn packet_loop(
                 .process(session, &req_buf[..n], &mut resp);
 
             if !resp.is_empty() {
-                // Send response in 64-byte USB frames; final short frame signals end.
                 let mut sent = 0;
                 while sent < resp.len() {
                     let end = (sent + BULK_MPS as usize).min(resp.len());
                     ep_in.write(&resp[sent..end]).await.ok();
                     sent = end;
                 }
-                // A response that fills whole frames needs a ZLP to end it, unless
-                // it fills the packet size `DAP_Info` reports: a host reads that
-                // many bytes, so the transfer is complete, and a ZLP would be taken
-                // as the next response.
+                // A response that fills whole frames needs a ZLP to end it, unless it
+                // fills the packet size `DAP_Info` reports: the host reads exactly that
+                // many bytes and would take a ZLP as the next response.
                 if resp.len().is_multiple_of(BULK_MPS as usize)
                     && resp.len() < commands::PACKET_SIZE
                 {

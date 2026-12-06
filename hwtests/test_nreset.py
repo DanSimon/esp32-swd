@@ -1,10 +1,7 @@
-"""nRESET: the probe releases it whenever a host's session ends, and on every
-DAP_Connect, yet holds it through a connect under reset; DAP_SWJ_Pins reports
-its real level. These need a port with an nRESET pad and a pull-up on it, and
-skip every port whose DAP_ResetTarget answers Execute = 0 (no nRESET). They
-read the pad back through DAP_SWJ_Pins, so the pad needn't reach the board's
-reset: a pad with only a pull-up on it will do, and these tests show the
-probe's pin, not a board leaving reset."""
+"""Tests the probe's nRESET pin, read back through DAP_SWJ_Pins.
+
+They test the probe's pin, not a board leaving reset, so a pad with only a pull-up will do;
+see hwtests/README.md for setting one up."""
 
 import time
 
@@ -15,13 +12,12 @@ from .rigs import Bench, Port
 
 pytestmark = pytest.mark.nreset
 
-# The most a DAP_SWJ_Pins whose pin is already where it's asked to be may take.
+# The most a DAP_SWJ_Pins may take when the pin reaches the asked level at once.
 PINS_FAST_S = 0.1
 
 
 def nreset_ports(bench: Bench) -> list[Port]:
-    """The ports with an nRESET line (DAP_ResetTarget's Execute = 1); skips
-    the test if there are none."""
+    """Return the ports whose DAP_ResetTarget answers Execute = 1; skip the test if none do."""
     ports = []
     for port in bench.ports:
         with bench.dap(port.index) as p:
@@ -38,9 +34,8 @@ def released(pins: int) -> bool:
 
 @pytest.mark.parametrize("end", ["disconnect", "port_reset", "connect"])
 def test_reset_released(probe: Bench, end: str) -> None:
-    """On each port with nRESET, an asserted nRESET reads low, and reads
-    released after DAP_Disconnect, a USB port reset, or another DAP_Connect
-    (a host killed while holding reset sends no DAP_Disconnect)."""
+    """An asserted nRESET is released by DAP_Disconnect, a USB port reset, or another
+    DAP_Connect (a host killed while holding reset sends no DAP_Disconnect)."""
     for port in nreset_ports(probe):
         what = f"port {port.index}"
         with probe.dap(port.index) as p:
@@ -56,8 +51,7 @@ def test_reset_released(probe: Bench, end: str) -> None:
 
 
 def test_reset_released_port_switch(lines_probe: Bench) -> None:
-    """Lines mode: on each port with nRESET, an asserted nRESET reads released
-    once another port is selected and this one selected again."""
+    """In lines mode, selecting another port and back releases an asserted nRESET."""
     for port in nreset_ports(lines_probe):
         other = next(q for q in lines_probe.ports if q.index != port.index)
         what = f"port {port.index} via port {other.index}"
@@ -70,13 +64,10 @@ def test_reset_released_port_switch(lines_probe: Bench) -> None:
 
 
 def test_connect_under_reset(probe: Bench) -> None:
-    """On each port with nRESET, nRESET asserted after DAP_Connect stays
-    asserted through each command of probe-rs's attach, in its order, and is
-    released only by the host.
+    """nRESET asserted after DAP_Connect stays asserted through each of probe-rs's attach
+    commands, in order, until the host releases it.
 
-    probe-rs itself (`--connect-under-reset`) isn't run: it sets a reset vector
-    catch and waits for the core to halt once it releases nRESET, which takes a
-    pad wired to the board's reset."""
+    Replays the commands rather than running probe-rs; see hwtests/README.md."""
     for port in nreset_ports(probe):
         what = f"port {port.index}"
         with probe.dap(port.index) as p:
@@ -102,9 +93,8 @@ def test_connect_under_reset(probe: Bench) -> None:
 
 
 def test_swj_pins_level(probe: Bench) -> None:
-    """On each port with nRESET, DAP_SWJ_Pins' nRESET bit follows the pin: 0
-    once asserted, 1 once released, and with a 1 s wait each returns as soon
-    as the pin reads as asked."""
+    """DAP_SWJ_Pins' nRESET bit follows the pin, and a 1 s wait returns as soon as the pin
+    reads as asked."""
     for port in nreset_ports(probe):
         what = f"port {port.index}"
         with probe.dap(port.index) as p:

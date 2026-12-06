@@ -1,7 +1,6 @@
-"""The known state the suite puts every board into before testing: erased, no
-watchdog running, and the core idling in a small image built here, at the port's
-`flash`: the start of the board's flash, or past the boot block a chip such as
-the RP2040 needs there (`chips`)."""
+"""The known state the suite puts every board in before testing: erased, no watchdog
+running, and the core idling in a small image built here, at the port's `flash` (past any
+boot block, see `chips`). README.md#known-state describes the procedure."""
 
 from __future__ import annotations
 
@@ -25,18 +24,17 @@ STACK_OFFSET = 0x1000
 IDLE_LOOP = 0xE7FE_E7FE
 #: Multiplies a word's index to give its pattern: odd, so no two words are equal.
 PATTERN = 0x9E37_79B1
-#: How long a watchdog that outlives an erase (it keeps counting on an erased
-#: chip) is given to fire: the longest period expected on a board, 8 s, plus a
-#: margin. One with a longer period is not caught.
+#: How long a watchdog that outlives an erase gets to fire: the longest watchdog period
+#: a board may run (8 s), plus a margin. A longer one isn't caught.
 WATCHDOG_OUTLAST_S = 12.0
 #: How long one probe-rs command may take.
 PROBE_RS_TIMEOUT_S = 60.0
-#: Words read per DAP_TransferBlock when checking the image: short of the packet size.
+#: Words read per DAP_TransferBlock when checking the image; must fit one packet.
 CHECK_BLOCK = 64
 
 
 def image_words(port: Port) -> list[int]:
-    """The image for `port`'s board: a vector table whose every entry is the
+    """Return the image for `port`'s board: a vector table whose every entry is the
     idle loop, the loop, and a pattern with a different value in every word."""
     idle = port.flash + 4 * VECTORS
     words = [port.ram + STACK_OFFSET]
@@ -47,14 +45,14 @@ def image_words(port: Port) -> list[int]:
 
 
 def image_bytes(port: Port) -> bytes:
-    """`image_words` as a binary."""
+    """Return `image_words` as a binary."""
     words = image_words(port)
     return struct.pack(f"<{len(words)}I", *words)
 
 
 def download_bytes(port: Port) -> tuple[int, bytes]:
-    """Where in flash, and what, probe-rs downloads: the image, behind the boot
-    block the chip needs and erased-flash padding up to the image."""
+    """Return where in flash probe-rs downloads, and what: the image, behind the
+    chip's boot block and erased-flash padding."""
     offset = chips.image_offset(port.chip)
     head = chips.boot_block(port.chip).ljust(offset, b"\xff")
     return port.flash - offset, head + image_bytes(port)
@@ -87,11 +85,10 @@ def _erase(bench: Bench, boards: Sequence[tuple[Port, str]]) -> None:
 
 
 def flash(bench: Bench, boards: Sequence[tuple[Port, str]]) -> None:
-    """Put every board in the known state and reset it into the image. Each
-    board is a port and its name for messages. It's erased twice, with a wait
-    in between that's shared by all of them: a watchdog left running by the
-    board's old firmware keeps counting through the first erase, and firing on
-    the erased chip can close its debug port, which the second erase reopens."""
+    """Put every board in the known state and reset it into the image; `boards` pairs
+    each port with its name for messages. Every board is erased twice around one shared
+    `WATCHDOG_OUTLAST_S` wait: a leftover watchdog keeps counting through the first
+    erase and can close the debug port when it fires, which the second reopens."""
     _erase(bench, boards)
     time.sleep(WATCHDOG_OUTLAST_S)
     _erase(bench, boards)
@@ -116,8 +113,8 @@ def flash(bench: Bench, boards: Sequence[tuple[Port, str]]) -> None:
 
 
 def problem(p: dap.Dap, port: Port) -> str | None:
-    """What's wrong with `port`'s board, over an attached session `p`, if it's
-    not in the known state; None if it is."""
+    """Return what's wrong with `port`'s board, read over attached session `p`, or
+    None if it's in the known state."""
     want = image_words(port)
     for start in range(0, IMAGE_WORDS, CHECK_BLOCK):
         addr = port.flash + 4 * start

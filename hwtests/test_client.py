@@ -1,8 +1,4 @@
-"""The swdprobe library against a real probe, among any others plugged in:
-finding it, reading its status, switching ports (or, on a multiprobe build,
-addressing each port's own interface), switching polling, sharing it with another host, the
-CLI's current reading, and the round trip through update mode, which is what proves a probe's
-two USB identities line up and that a reboot puts polling back to the build's default."""
+"""Tests the swdprobe library and CLI against a real probe, among any others plugged in."""
 
 import json
 import os
@@ -40,7 +36,7 @@ CPUID = 0xE000_ED00
 
 
 def wait_until(cond: Callable[[], object], timeout: float, what: str) -> None:
-    """Poll `cond` until it's truthy, failing the test with `what` after `timeout` s."""
+    """Wait until `cond()` is truthy, failing the test with `what` after `timeout` s."""
     deadline = time.monotonic() + timeout
     while not cond():
         assert time.monotonic() < deadline, f"timed out after {timeout:g} s: {what}"
@@ -48,9 +44,8 @@ def wait_until(cond: Callable[[], object], timeout: float, what: str) -> None:
 
 
 def test_listing(probe: Bench) -> None:
-    """`list_probes` finds the probe, with the same identity as the raw USB
-    device, one CMSIS-DAP interface per port on a multiprobe build (else one),
-    and a probe-rs selector naming the serial (and the port, on multiprobe)."""
+    """`list_probes` finds the probe once, with its USB serial, interface count and probe-rs
+    selectors."""
     listed = [p for p in list_probes() if p.serial == probe.serial]
     assert len(listed) == 1, f"probe {probe.serial} listed {len(listed)} time(s)"
     client = listed[0]
@@ -79,9 +74,8 @@ def test_status(probe: Bench) -> None:
 
 
 def test_polling_calls(probe: Bench) -> None:
-    """`set_polling` switches one port or every port and returns what the
-    probe then polls, which `polling` and the raw report agree with; a port
-    past the last raises `InvalidPort` and changes nothing."""
+    """`set_polling` switches one or every port and returns what's polled, agreeing with
+    `polling()` and the raw report; a bad port raises `InvalidPort` and changes nothing."""
     client = find_probe(probe.serial)
     count = len(probe.ports)
     assert client.polling() == [True] * count, "not every port polled at the start"
@@ -103,8 +97,7 @@ def test_polling_calls(probe: Bench) -> None:
 
 
 def test_wait_for_target_polling_off(probe: Bench) -> None:
-    """On each port with polling off, `wait_for_target` fails at once, saying
-    how to turn polling on, rather than waiting out its timeout."""
+    """With polling off, `wait_for_target` fails at once, saying how to turn polling on."""
     client = find_probe(probe.serial)
     for port in probe.ports:
         client.set_polling(False, port.index)
@@ -120,8 +113,8 @@ def test_wait_for_target_polling_off(probe: Bench) -> None:
 
 
 def test_status_per_port(multiprobe_probe: Bench) -> None:
-    """On a multiprobe build `status(port)` asks that port's interface, and
-    `status()` works through a free interface while another is held."""
+    """On multiprobe, `status(port)` asks that port's interface, and `status()` works through a
+    free interface while another is held."""
     bench = multiprobe_probe
     client = find_probe(bench.serial)
     for port in bench.ports:
@@ -133,8 +126,8 @@ def test_status_per_port(multiprobe_probe: Bench) -> None:
 
 @pytest.mark.ports
 def test_select_round_trip(selecting_probe: Bench) -> None:
-    """Every port can be selected and reads back; past the last one raises and
-    changes nothing."""
+    """Every port can be selected and reads back; one past the last raises and changes
+    nothing."""
     client = find_probe(selecting_probe.serial)
     info = client.ports()
     for port in [*range(info.count), *reversed(range(info.count))]:
@@ -147,16 +140,15 @@ def test_select_round_trip(selecting_probe: Bench) -> None:
 
 @pytest.mark.ports
 def test_select_on_multiprobe(multiprobe_probe: Bench) -> None:
-    """A multiprobe build has no port to select: `select_port` says so and
-    names the port's own selector."""
+    """On multiprobe, `select_port` raises `NoPortSwitching`, naming the port's own selector."""
     client = find_probe(multiprobe_probe.serial)
     with pytest.raises(NoPortSwitching, match=client.port_selector(1)):
         client.select_port(1)
 
 
 def test_busy_while_claimed(probe: Bench) -> None:
-    """While another host holds port 0's interface, calls about port 0 raise
-    `ProbeBusy` and listing still works."""
+    """While another host holds port 0's interface, calls about port 0 raise `ProbeBusy` and
+    listing still works."""
     client = find_probe(probe.serial)
     with probe.dap(0):
         assert probe.serial in [p.serial for p in list_probes()], "not listed during a session"
@@ -167,8 +159,8 @@ def test_busy_while_claimed(probe: Bench) -> None:
 
 @pytest.mark.ports
 def test_lock_blocks_other_clients(probe: Bench) -> None:
-    """`use_port` keeps a second client off the port, and lets it on once the
-    block ends. On a multiprobe build only that port is locked."""
+    """`use_port` keeps a second client off the port until the block ends, and on multiprobe
+    locks only that port."""
     holder = find_probe(probe.serial)
     other = find_probe(probe.serial)
     with holder.use_port(0):
@@ -182,8 +174,7 @@ def test_lock_blocks_other_clients(probe: Bench) -> None:
 
 
 def test_port_reset_recovers(probe: Bench) -> None:
-    """The port reset behind the timeout retry leaves the probe claimed and
-    answering, without having to wedge it first."""
+    """The port reset behind the timeout retry leaves the probe claimed and answering."""
     client = find_probe(probe.serial)
     with claimed(client.serial, client.usb_path) as session:
         session._port_reset()
@@ -192,8 +183,7 @@ def test_port_reset_recovers(probe: Bench) -> None:
 
 
 def test_wait_for_target(probe: Bench) -> None:
-    """On each port (selected with `use_port` where that's needed),
-    `wait_for_target` returns its board's DPIDR."""
+    """`wait_for_target` returns each port's board's DPIDR."""
     client = find_probe(probe.serial)
     for port in probe.ports:
         with client.use_port(port.index):
@@ -206,10 +196,8 @@ def test_wait_for_target(probe: Bench) -> None:
 @pytest.mark.ports
 @pytest.mark.probe_rs
 def test_use_port_then_probe_rs(multiport_probe: Bench) -> None:
-    """The flow a deploy script uses: `probe-rs` inside `use_port`, finding the
-    probe through `$PROBE_RS_PROBE` set to the selector it gives, reads the
-    board on that port every time (its CPUID, as dap.py reads it). Where ports
-    are selected, each run switches from a board that reads differently."""
+    """probe-rs run inside `use_port` with `$PROBE_RS_PROBE` set to its selector always reads
+    that port's board, as a deploy script relies on."""
     bench = multiport_probe
     cpuid = {}
     for port in bench.ports:
@@ -239,8 +227,8 @@ def test_use_port_then_probe_rs(multiport_probe: Bench) -> None:
 
 
 def test_current_cli(probe: Bench) -> None:
-    """`swdprobe current --json` prints the readings on a build with a current
-    monitor, and `{"monitor": "none"}` with exit status 1 on one without."""
+    """`swdprobe current --json` prints readings with a monitor, and `{"monitor": "none"}` with
+    exit status 1 without one."""
     with probe.dap() as p:
         built_in = bool(p.status().features & dap.FEATURE_CURRENT_MONITOR)
     out = subprocess.run(
@@ -264,9 +252,8 @@ def test_current_cli(probe: Bench) -> None:
 
 @pytest.mark.slow
 def test_bootloader_round_trip(probe: Bench) -> None:
-    """`enter_bootloader` finds the device with the probe's own serial, on the
-    same USB port, and `espflash reset` brings the same probe back, with
-    polling back at the build's default on every port (`DAP_Vendor3` bit 0)."""
+    """The update-mode device has the probe's serial and USB port, and a reboot back brings
+    the same probe with polling at the build's default."""
     if shutil.which("espflash") is None:
         pytest.skip("espflash isn't on PATH")
     client = find_probe(probe.serial)

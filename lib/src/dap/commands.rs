@@ -1,8 +1,8 @@
 //! CMSIS-DAP command parsing and dispatch: request/response IDs and the handlers
 //! that service each supported DAP command.
 
-/// CMSIS-DAP command IDs.  Only the commands this firmware implements are
-/// listed; anything else is answered with DAP_ERROR by `dispatch`.
+/// CMSIS-DAP command IDs this firmware implements; `dispatch` answers any other with
+/// `DAP_ERROR`.
 pub mod id {
     pub const DAP_INFO: u8 = 0x00;
     pub const DAP_HOST_STATUS: u8 = 0x01;
@@ -38,9 +38,9 @@ pub const PACKET_SIZE: usize = 512;
 
 pub type DapResponse = heapless::Vec<u8, PACKET_SIZE>;
 
-/// Status byte of a command that answers one: done.
+/// Status byte: done.
 const DAP_OK: u8 = 0x00;
-/// Status byte of a command that answers one: failed, unknown or malformed.
+/// Status byte: failed, unknown or malformed.
 const DAP_ERROR: u8 = 0xFF;
 /// `DAP_Transfer`/`DAP_TransferBlock` response bit 3: protocol error (a parity
 /// mismatch, or a request this firmware won't run).
@@ -51,17 +51,15 @@ const XFER_OK: u8 = 0x01;
 /// match mask (5) and timestamp (7). A request with any of them set ends the command.
 const XFER_UNSUPPORTED: u8 = 0x10 | 0x20 | 0x80;
 
-/// Whether `buf` holds a whole request.  The USB loop asks this after every
-/// full 64-byte frame: a request that exactly fills its last frame comes with
-/// no short frame to end it (probe-rs sends no ZLP), so only its own length
-/// says it is complete.
+/// Returns whether `buf` holds a whole request. The USB loop asks after every full 64-byte
+/// frame, since hosts send no ZLP to end a request that fills its last frame.
 pub fn request_complete(buf: &[u8]) -> bool {
     request_len(buf).is_some_and(|len| len <= buf.len())
 }
 
-/// The length of the request at the start of `buf`, or `None` if `buf` ends
-/// before the length is known.  A command this firmware doesn't implement
-/// counts as whatever has been buffered: it is answered with DAP_ERROR anyway.
+/// Returns the length of the request at the start of `buf`, or `None` if `buf` ends
+/// before the length is known. An unimplemented command counts as whatever is buffered,
+/// since it gets `DAP_ERROR` anyway.
 fn request_len(buf: &[u8]) -> Option<usize> {
     let at = |i: usize| buf.get(i).copied().map(usize::from);
     Some(match *buf.first()? {
@@ -128,11 +126,11 @@ pub struct Ctx<'a> {
     pub serial: &'static str,
 }
 
-/// Dispatch a CMSIS-DAP command packet (non-empty) to the appropriate handler.
-/// Returns `true` if the caller should enter bootloader mode after responding.
+/// Runs one non-empty CMSIS-DAP request. Returns `true` if the caller should enter
+/// bootloader mode after responding.
 ///
-/// A request shorter than its own length runs nothing: it gets `refuse_short`'s
-/// answer. So every handler below can index its request's bytes directly.
+/// A request shorter than its own length runs nothing and gets `refuse_short`'s answer,
+/// so every handler can index its request's bytes directly.
 pub fn dispatch(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) -> bool {
     let cmd_id = packet[0];
     response.push(cmd_id).ok();
@@ -170,10 +168,8 @@ pub fn dispatch(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) ->
     false
 }
 
-/// Answer a request cut short with its command's smallest valid response, having
-/// run nothing: a status byte of `DAP_ERROR`, or for a command whose answer has no
-/// status byte, the answer that says nothing was done (`DAP_SWJ_Pins`: the pins'
-/// levels, nothing driven).
+/// Answers a request cut short with its command's smallest valid response: `DAP_ERROR`,
+/// or for a command whose answer has no status byte, one that says nothing was done.
 fn refuse_short(cmd_id: u8, response: &mut DapResponse, ctx: &Ctx<'_>) {
     let pins = [swj_pins_levels(ctx)];
     let rest: &[u8] = match cmd_id {
@@ -187,12 +183,9 @@ fn refuse_short(cmd_id: u8, response: &mut DapResponse, ctx: &Ctx<'_>) {
     response.extend_from_slice(rest).ok();
 }
 
-/// The little-endian `u32` at `packet[at..at + 4]`.
 fn le32(packet: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([packet[at], packet[at + 1], packet[at + 2], packet[at + 3]])
 }
-
-// --- DAP_Info (0x00) -------------------------------------------------------
 
 fn cmd_info(packet: &[u8], response: &mut DapResponse, ctx: &Ctx<'_>) {
     match packet[1] {
@@ -201,7 +194,7 @@ fn cmd_info(packet: &[u8], response: &mut DapResponse, ctx: &Ctx<'_>) {
         0x03 => push_str(response, ctx.serial),           // serial
         0x04 => push_str(response, "2.1.0"),              // CMSIS-DAP protocol version
         0x09 => push_str(response, env!("CARGO_PKG_VERSION")), // firmware version
-        // Capabilities: SWD=1 only (SWO not yet implemented)
+        // Capabilities: SWD only
         0xF0 => {
             response.push(1).ok();
             response.push(0x01).ok();
@@ -232,13 +225,9 @@ fn push_str(response: &mut DapResponse, s: &str) {
     }
 }
 
-// --- DAP_HostStatus (0x01) -------------------------------------------------
-
 fn cmd_host_status(response: &mut DapResponse) {
     response.push(DAP_OK).ok();
 }
-
-// --- DAP_Connect (0x02) ----------------------------------------------------
 
 fn cmd_connect(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     if packet[1] == 2 {
@@ -254,15 +243,10 @@ fn cmd_connect(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     response.push(1).ok(); // 1 = SWD
 }
 
-// --- DAP_Disconnect (0x03) -------------------------------------------------
-
-/// End the session (`PortSession::end`): nRESET released, settings back to defaults.
 fn cmd_disconnect(response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     ctx.session.end(&mut ctx.wire.adiv5.swd);
     response.push(DAP_OK).ok();
 }
-
-// --- DAP_TransferConfigure (0x04) ------------------------------------------
 
 fn cmd_transfer_configure(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     // Bytes 4-5, the match retry count, are ignored: value match isn't implemented.
@@ -271,14 +255,11 @@ fn cmd_transfer_configure(packet: &[u8], response: &mut DapResponse, ctx: &mut C
     response.push(DAP_OK).ok();
 }
 
-/// Map an `SwdDriver` transfer error to a CMSIS-DAP transfer response byte.
+/// Maps an `SwdDriver` transfer error to a CMSIS-DAP transfer response byte.
 ///
-/// Only a read-data parity mismatch (the driver's `0xFF` sentinel) is a protocol
-/// error (bit 3).  Any other value is an invalid ACK pattern and is passed through
-/// raw, as the reference firmware does: a silent target reads `0b111`, which the
-/// host decodes as NO_ACK.  Reporting that as a protocol error instead makes a
-/// deselected multidrop DP (e.g. probe-rs sweeping RP2040 TARGETSELs) look like a
-/// broken wire.
+/// Only a parity mismatch (`0xFF`) is a protocol error. An invalid ACK passes through
+/// raw, as in the reference firmware, so a silent target reads `0b111`, NO_ACK, and a
+/// deselected multidrop DP doesn't look like a broken wire.
 fn err_resp(e: u8) -> u8 {
     if e == 0xFF {
         XFER_PROTOCOL_ERROR
@@ -287,25 +268,20 @@ fn err_resp(e: u8) -> u8 {
     }
 }
 
-/// How long a transfer packet may keep retrying WAITs, from when it starts. The
-/// watchdog fires after 5 s without the executor running, and one packet runs without
-/// an await; at slow clocks, a packet's retry counts alone could take far longer (two
-/// transfers' 65535 retries at 100 kHz is about 20 s). From 1 MHz up, a single
-/// transfer's retries run out before this does.
+/// How long a transfer packet may keep retrying WAITs, from when it starts. Must stay
+/// under the 5 s watchdog, since a packet runs without an await (see
+/// docs/cmsis-dap.md#behavior).
 const PACKET_WAIT_LIMIT: esp_hal::time::Duration = esp_hal::time::Duration::from_secs(3);
 
-/// When a transfer packet starting now stops retrying WAITs.
 fn wait_deadline() -> esp_hal::time::Instant {
     esp_hal::time::Instant::now() + PACKET_WAIT_LIMIT
 }
 
-/// SWD read, reissued up to `retries` more times while the target ACKs WAIT, and only
-/// until `deadline`: past it, the WAIT stands as the transfer's answer.
+/// Runs an SWD read, reissued up to `retries` more times while the target ACKs WAIT, and
+/// only until `deadline`, after which the WAIT stands.
 ///
-/// Every read goes through here, including the RDBUFF that collects a posted AP
-/// read: a posted access is still running when the AP read ACKs OK, so it is
-/// the RDBUFF that sees the WAIT when the bus is stalled (e.g. by a busy flash
-/// controller).
+/// Every read goes through here, the RDBUFF that collects a posted AP read included: it
+/// is the RDBUFF that sees the WAIT when the bus is stalled.
 fn read_retry(
     swd: &mut super::swd::SwdDriver,
     req: super::swd::Request,
@@ -323,8 +299,7 @@ fn read_retry(
     r
 }
 
-/// SWD write, reissued up to `retries` more times while the target ACKs WAIT, and
-/// only until `deadline`, as `read_retry`.
+/// Runs an SWD write, retried on WAIT as `read_retry`.
 fn write_retry(
     swd: &mut super::swd::SwdDriver,
     req: super::swd::Request,
@@ -342,15 +317,11 @@ fn write_retry(
     r
 }
 
-// --- DAP_Transfer (0x05) ---------------------------------------------------
-
-/// Run the request's transfers in order, stopping at the first that fails.
+/// Runs the request's transfers in order, stopping at the first that fails.
 ///
-/// A request that ends in a write ends with an RDBUFF read too, as Arm's reference
-/// firmware does: a write ACKs OK once the DP has taken it, before the access
-/// completes, so without that read its WAIT or FAULT would show up on some later,
-/// unrelated request, or never. That read's ACK becomes the request's status; the
-/// count stays the transfers done.
+/// A request that ends in a write ends with an RDBUFF read, whose ACK becomes its status
+/// (the count stays the transfers done): a write ACKs OK before the access completes, so
+/// its WAIT or FAULT would otherwise surface on a later request, or never.
 fn cmd_transfer(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     use super::swd::{Ack, Request};
 
@@ -361,11 +332,9 @@ fn cmd_transfer(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     let mut offset = 3usize;
     let mut completed = 0u8;
     let mut last_resp = 0u8;
-    // The last transfer that ran was a write.
     let mut check_write = false;
 
-    // Reserve [completed, response]; read data is appended straight after them
-    // and both are backfilled before returning.
+    // Reserve [completed, response], backfilled once the read data follows them.
     let hdr = response.len();
     response.push(0).ok();
     response.push(0).ok();
@@ -374,9 +343,8 @@ fn cmd_transfer(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
         let req_byte = packet[offset];
         offset += 1;
 
-        // Value match, match mask and timestamp aren't implemented. Running such a
-        // request as a plain one would be worse than refusing it: a match read's 4
-        // match bytes follow it, and a match-mask write would reach the register.
+        // Refused rather than run as a plain transfer: a match read's 4 match bytes
+        // follow it, and a match-mask write would reach the register.
         if req_byte & XFER_UNSUPPORTED != 0 {
             last_resp = XFER_PROTOCOL_ERROR;
             break;
@@ -388,16 +356,14 @@ fn cmd_transfer(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
         let req = Request { apndp, rnw, addr };
 
         if rnw {
-            // Stop before a read whose word would not fit in the response.  The
-            // host sees `completed < count` and retries the remainder, which is
-            // far better than performing the transfer and dropping its data.
+            // Stop before a read whose word won't fit: the host sees `completed < count`
+            // and retries the rest, rather than losing a read that ran.
             if response.len() + 4 > response.capacity() {
                 break;
             }
             match read_retry(&mut ctx.wire.adiv5.swd, req, retry_max, deadline) {
                 Ok((Ack::Ok, posted)) => {
-                    // AP reads are posted: the data phase holds the previous AP
-                    // read's result.  Issue a DP RDBUFF to flush the actual value.
+                    // AP reads are posted: RDBUFF holds this read's value.
                     let data = if apndp {
                         match read_retry(&mut ctx.wire.adiv5.swd, RDBUFF, retry_max, deadline) {
                             Ok((Ack::Ok, d)) => d,
@@ -460,19 +426,15 @@ fn cmd_transfer(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     response[hdr + 1] = last_resp;
 }
 
-/// DP RDBUFF read: collects a posted AP read's value.
+/// DP RDBUFF read, which collects a posted AP read's value.
 const RDBUFF: super::swd::Request = super::swd::Request {
     apndp: false,
     rnw: true,
     addr: 3,
 };
 
-// --- DAP_TransferBlock (0x06) ----------------------------------------------
-//
-// All transfers are to/from a single register.  AP reads use the posted-read
-// pipeline: send N+1 SWD transactions (N AP reads + RDBUFF), discard the
-// first stale data phase, and return the N actual words.
-
+/// Runs `count` transfers to one register. AP reads go through the posted-read pipeline:
+/// `count` AP reads and an RDBUFF, the first data phase discarded.
 fn cmd_transfer_block(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     use super::swd::{Ack, Request};
 
@@ -495,9 +457,8 @@ fn cmd_transfer_block(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'
 
     let mut done = 0u16;
 
-    // A read block only ever returns as many words as the response can hold.
-    // Clamping up front (rather than dropping words at the end) keeps the posted
-    // AP-read pipeline coherent and reports the real count back to the host.
+    // Clamp a read block to what the response holds up front, so the posted-read pipeline
+    // stays coherent and the host gets the real count.
     let count = if rnw {
         count.min((response.capacity() - response.len()) / 4)
     } else {
@@ -530,13 +491,13 @@ fn cmd_transfer_block(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'
 
     if rnw {
         if apndp {
-            // First transaction: posted AP read, data is stale — discard.
+            // The first posted read's data is stale.
             match swd_read!(req) {
                 Ok((Ack::Ok, _)) => {}
                 Ok((ack, _)) => finish!(ack as u8),
                 Err(e) => finish!(err_resp(e)),
             }
-            // Transactions 2..count: each returns the previous word.
+            // Each later read returns the previous word.
             for _ in 1..count {
                 match swd_read!(req) {
                     Ok((Ack::Ok, d)) => {
@@ -589,12 +550,10 @@ fn cmd_transfer_block(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'
     finish!(XFER_OK);
 }
 
-// --- DAP_WriteAbort (0x08) -------------------------------------------------
-
-/// Write DP ABORT. Answers `DAP_ERROR` if the write isn't ACKed OK; the reference
-/// firmware answers OK whatever the ACK, but an error tells the host more.
+/// Writes DP ABORT. Answers `DAP_ERROR` if the write isn't ACKed OK, unlike the reference
+/// firmware, so the host learns it failed.
 fn cmd_write_abort(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
-    // Byte 1: DAP index (ignored for SWD single-drop)
+    // Byte 1, the DAP index, only means something on a JTAG chain.
     let abort = le32(packet, 2);
     let ok = ctx
         .wire
@@ -604,18 +563,14 @@ fn cmd_write_abort(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>)
     response.push(if ok { DAP_OK } else { DAP_ERROR }).ok();
 }
 
-// --- DAP_Delay (0x09) ------------------------------------------------------
-
 fn cmd_delay(packet: &[u8], response: &mut DapResponse) {
     let delay_us = u16::from_le_bytes([packet[1], packet[2]]);
     esp_hal::delay::Delay::new().delay_micros(delay_us as u32);
     response.push(DAP_OK).ok();
 }
 
-// --- DAP_ResetTarget (0x0A) ------------------------------------------------
-
-/// Pulse nRESET. A port without one does nothing and answers Execute = 0, so the host
-/// knows no reset happened (it can still reset the target over SWD).
+/// Pulses nRESET. A port without one does nothing and answers Execute = 0, so the host
+/// resets over SWD instead.
 fn cmd_reset_target(response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     let swd = &mut ctx.wire.adiv5.swd;
     let executed = swd.has_nreset();
@@ -628,17 +583,14 @@ fn cmd_reset_target(response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     response.push(executed as u8).ok();
 }
 
-// --- DAP_SWJ_Pins (0x10) ---------------------------------------------------
-
 /// `DAP_SWJ_Pins` bit for nRESET.
 const PIN_NRESET: u8 = 0x80;
 /// The longest `DAP_SWJ_Pins` wait the spec allows.
 const SWJ_PINS_MAX_WAIT_US: u32 = 3_000_000;
 
-/// Drive the selected pins, wait until they read as driven or the wait runs out, and
-/// answer every pin's level. Only nRESET is driven: SWCLK and SWDIO stay with SPI2,
-/// so selecting them does nothing and doesn't hold up the wait. A port without nRESET
-/// ignores it too, so the command then returns at once.
+/// Drives the selected pins, waits until they read as driven or the wait runs out, and
+/// answers every pin's level. Only nRESET is driven, and only where the port has one:
+/// SWCLK and SWDIO stay with SPI2 and don't hold up the wait.
 fn cmd_swj_pins(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     use esp_hal::time::{Duration, Instant};
 
@@ -661,7 +613,6 @@ fn cmd_swj_pins(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     response.push(swj_pins_levels(ctx)).ok();
 }
 
-/// The `DAP_SWJ_Pins` answer: the levels of the lines of the port on the wire.
 fn swj_pins_levels(ctx: &Ctx<'_>) -> u8 {
     ctx.wire
         .adiv5
@@ -669,11 +620,8 @@ fn swj_pins_levels(ctx: &Ctx<'_>) -> u8 {
         .pins(&crate::config::PORTS[ctx.wire.port()])
 }
 
-// --- DAP_SWJ_Clock (0x11) --------------------------------------------------
-
-/// Set the session's SWD clock: the fastest SPI2 speed at or below the request, within
-/// `[swd::MIN_CLOCK_HZ, swd::MAX_CLOCK_HZ]` (`swd::clock_for`). It lasts until the
-/// session ends. A request of 0 is refused, as in Arm's reference firmware.
+/// Sets the session's SWD clock to `swd::clock_for` the request, until the session ends.
+/// Refuses 0, as Arm's reference firmware does.
 fn cmd_swj_clock(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     let hz = le32(packet, 1);
     if hz == 0 {
@@ -684,8 +632,6 @@ fn cmd_swj_clock(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     ctx.wire.adiv5.swd.set_clock(ctx.session.swd_clock_hz);
     response.push(DAP_OK).ok();
 }
-
-// --- DAP_SWJ_Sequence (0x12) -----------------------------------------------
 
 fn cmd_swj_sequence(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     let bit_count = match packet[1] {
@@ -699,23 +645,16 @@ fn cmd_swj_sequence(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>
     response.push(DAP_OK).ok();
 }
 
-// --- DAP_SWD_Configure (0x13) ----------------------------------------------
-
 fn cmd_swd_configure(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
-    // Byte 1: bits[1:0] = turnaround period - 1, bit[2] = always generate a data
-    // phase (including after a WAIT/FAULT ACK).
     let cfg = packet[1];
     ctx.session.swd_config = cfg;
     ctx.wire.adiv5.swd.configure(cfg);
     response.push(DAP_OK).ok();
 }
 
-// --- DAP_SWD_Sequence (0x1D) -----------------------------------------------
-//
-// Sequence info byte: bit[7]=1 → input (capture), bit[7]=0 → output (drive)
-//                     bit[6] (nDO, input only): if 1, don't include captured
-//                     bytes in response.  bits[5:0]: cycle count (0 = 64).
-
+/// Runs each sequence in turn. Info byte: bit 7 set for input (capture), clear for output;
+/// bit 6 (input only) leaves the captured bytes out of the response; bits 5:0 the cycle
+/// count, 0 meaning 64.
 fn cmd_swd_sequence(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     let seq_count = packet[1] as usize;
     let mut in_off = 2usize;
@@ -731,7 +670,7 @@ fn cmd_swd_sequence(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>
             n => n as usize,
         };
         let is_input = (info & 0x80) != 0;
-        let no_do = (info & 0x40) != 0; // suppress captured bytes in response
+        let no_do = (info & 0x40) != 0;
         let byte_count = cycles.div_ceil(8);
 
         if is_input {
@@ -751,28 +690,20 @@ fn cmd_swd_sequence(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>
     }
 }
 
-// --- DAP_Vendor0 (0x80): enter bootloader mode --------------------------------
-
 fn cmd_enter_bootloader(response: &mut DapResponse) -> bool {
     response.push(DAP_OK).ok();
     true
 }
 
-// --- DAP_Vendor1 (0x81): port info --------------------------------------------
-
-/// Response: `[0x81, 0x00, port_count, selected]`. `selected` is the port on the wire:
-/// the selected one in lines mode, the interface's own in `multiprobe` (the wire is
-/// routed to it for every command). A single-port build reports its one port.
+/// Answers the port count and the port on the wire (docs/vendor-commands.md).
 fn cmd_port_info(response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     response.push(DAP_OK).ok();
     response.push(crate::config::PORT_COUNT as u8).ok();
     response.push(ctx.wire.port() as u8).ok();
 }
 
-// --- DAP_Vendor2 (0x82): port select ------------------------------------------
-
-/// Response: `[0x82, status]`, 0x00 OK or 0xFF for an invalid port. Only lines mode
-/// switches ports; elsewhere the one port an interface has is the only valid one.
+/// Selects a port in lines mode; elsewhere accepts only the interface's own port
+/// (docs/vendor-commands.md).
 fn cmd_port_select(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     let port = packet[1] as usize;
     #[cfg(feature = "multiport-lines")]
@@ -781,8 +712,6 @@ fn cmd_port_select(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>)
     let ok = port == ctx.wire.port();
     response.push(if ok { DAP_OK } else { DAP_ERROR }).ok();
 }
-
-// --- DAP_Vendor3 (0x83): probe status -----------------------------------------
 
 /// `DAP_Vendor3` response layout. New fields get appended, so this changes only for
 /// an incompatible layout.
@@ -801,10 +730,10 @@ const TARGET_UNKNOWN: u8 = 0;
 const TARGET_ABSENT: u8 = 1;
 const TARGET_PRESENT: u8 = 2;
 
-/// Response: `[0x83, 0x00, layout, features, target, dpidr (LE u32)]`, the target
-/// being the one on this interface's port. Never touches the wire. The target reads
-/// unknown during a host session on that interface, or with that port's polling off:
-/// the poll task is suspended then, so whatever it last saw may be out of date.
+/// Answers the build's features and what the poll task last saw on this interface's port,
+/// without touching the wire (docs/vendor-commands.md). The target reads unknown during
+/// a host session on this interface or with the port's polling off, when the poll task
+/// is off the port and what it last saw may be out of date.
 fn cmd_status(response: &mut DapResponse, ctx: &Ctx<'_>) {
     let polled = ctx.wire.ports.polled(ctx.wire.port());
     let (target, dpidr) = match ctx.session.target {
@@ -821,16 +750,13 @@ fn cmd_status(response: &mut DapResponse, ctx: &Ctx<'_>) {
     response.extend_from_slice(&dpidr.to_le_bytes()).ok();
 }
 
-// --- DAP_Vendor4 (0x84): current monitor reading ------------------------------
-
 /// `DAP_Vendor4` monitor states.
 const MONITOR_NONE: u8 = 0;
 const MONITOR_NOT_ANSWERING: u8 = 1;
 const MONITOR_READING: u8 = 2;
 
-/// Response: `[0x84, 0x00, monitor, count (LE u32), age_ms (LE u32), bus mV, current
-/// mA, power mW (LE f32 each)]`, from the stored reading: never touches the wire or
-/// the I²C bus. Age and readings are 0 unless the monitor has a reading.
+/// Answers the current monitor's stored reading, touching neither the wire nor the I²C
+/// bus (docs/vendor-commands.md).
 fn cmd_current(response: &mut DapResponse) {
     use crate::monitor::{Monitor, Reading};
     let snap = crate::monitor::snapshot();
@@ -848,17 +774,12 @@ fn cmd_current(response: &mut DapResponse) {
     }
 }
 
-// --- DAP_Vendor5 (0x85): polling ----------------------------------------------
-
 /// `DAP_Vendor5` port byte: every port.
 const EVERY_PORT: u8 = 0xFF;
 
-/// Request: `[0x85, port, action]`, `port` a port number or `0xFF` for every port,
-/// `action` 0 (off), 1 (on) or 2 (report only). Response: `[0x85, 0x00, polled (LE
-/// u32)]`, bit *n* set while port *n* is polled, after the change; `[0x85, 0xFF]` for
-/// a port past the last or an unknown action, changing nothing. Any interface may
-/// switch any port: lines mode has one interface for every port, and in `multiprobe` a
-/// port's own interface may be held by a debugger.
+/// Switches polling off or on for one port or all, and answers which ports are polled
+/// (docs/vendor-commands.md). Refuses a port past the last or an unknown action,
+/// changing nothing.
 fn cmd_polling(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     use crate::config::PORT_COUNT;
 

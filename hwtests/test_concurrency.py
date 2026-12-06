@@ -1,10 +1,6 @@
-"""Several ports in use at once on a multiprobe build: one CMSIS-DAP session per
-interface, all open together. The probe takes turns on its one SWD engine a
-command at a time, so these check that no session sees another's traffic:
-interleaved and parallel reads, parallel probe-rs runs, a halted session that
-outlives other ports' attaches, line resets and detaches, a JTAG-to-SWD sequence
-split around other ports' traffic, resets that stay on their own board, and
-SET_CONFIGURATION with every interface's toggles at mixed parities."""
+"""Tests for several ports in use at once on a multiprobe build, one CMSIS-DAP session per
+interface: the probe shares one SWD engine between them a command at a time, and no
+session may see another's traffic."""
 
 from __future__ import annotations
 
@@ -38,9 +34,8 @@ DPIDR_READ_HEADER = 0xA5
 # parity. A capture's bits sit one cycle early (`Dap.swd_capture`), so the
 # turnaround falls off the front: the ACK is bits 0-2 and the data bits 3-34.
 DPIDR_READ_CYCLES = 1 + 3 + 32 + 1
-# Where `test_split_request` splits the header: every split that leaves both
-# pieces at least 2 bits long. A 1-bit DAP_SWJ_Sequence corrupts a hand-sent
-# header on its own, with no other port's traffic involved.
+# Where `test_split_request` splits the header: every split leaving both pieces at least
+# 2 bits long, since a 1-bit DAP_SWJ_Sequence corrupts it by itself (docs/known-issues.md#swd).
 HEADER_SPLITS = range(2, 7)
 
 
@@ -69,7 +64,7 @@ class Failures:
 
 @contextmanager
 def sessions(bench: Bench, ports: list[Port] | None = None) -> Iterator[dict[int, dap.Dap]]:
-    """A raw session on each port's interface, all open at once, by port."""
+    """Open a raw session on each port's interface, all at once, and yield them by port."""
     with ExitStack() as stack:
         yield {pt.index: stack.enter_context(bench.dap(pt.index)) for pt in ports or bench.ports}
 
@@ -97,7 +92,8 @@ def run_threads(targets: list[Callable[[], None]]) -> None:
 
 
 def dpidr_batch(p: dap.Dap, port: Port, k: int, failures: Failures, what: str) -> None:
-    """`k` DPIDR reads in one request, each checked against the port's board."""
+    """Send `k` DPIDR reads in one request, counting a failure unless each returns
+    the port's DPIDR."""
     import usb.core
 
     try:
@@ -112,7 +108,8 @@ def dpidr_batch(p: dap.Dap, port: Port, k: int, failures: Failures, what: str) -
 
 
 def block_read(p: dap.Dap, port: Port, expected: list[int], failures: Failures, what: str) -> None:
-    """One block at the start of `port`'s flash, checked against what it read before."""
+    """Read one block at the start of `port`'s flash, counting a failure unless it's
+    `expected`."""
     import usb.core
 
     try:
@@ -127,7 +124,7 @@ def block_read(p: dap.Dap, port: Port, expected: list[int], failures: Failures, 
 
 
 def attach_all(bench: Bench, opened: dict[int, dap.Dap]) -> dict[int, list[int]]:
-    """Attach every session and read each board's code block, to compare later reads with."""
+    """Attach every session and return each board's code block, for later reads to match."""
     code = {}
     for port in bench.ports:
         p = opened[port.index]
@@ -138,9 +135,8 @@ def attach_all(bench: Bench, opened: dict[int, dap.Dap]) -> dict[int, list[int]]
 
 
 def test_interleaved(multiprobe_probe: Bench) -> None:
-    """Every port's session open at once, one thread taking turns command by
-    command: 200 rounds of a DPIDR batch and a block read on each port in turn.
-    Each port reads its own board every time."""
+    """With every port's session open and one thread taking turns command by command,
+    each port's DPIDR batches and block reads always reach its own board."""
     bench = multiprobe_probe
     failures = Failures()
     with sessions(bench) as opened:
@@ -156,9 +152,8 @@ def test_interleaved(multiprobe_probe: Bench) -> None:
 
 @pytest.mark.usb
 def test_parallel(multiprobe_probe: Bench) -> None:
-    """One thread per port, each with its own session, all sending at once:
-    300 DPIDR batches of 1 to 7 frames each way, and a block read every tenth.
-    Every response comes back on its own interface, complete and right."""
+    """With one thread per port sending DPIDR batches and block reads at once, every
+    response comes back complete and right on its own interface."""
     bench = multiprobe_probe
     failures = Failures()
     with sessions(bench) as opened:
@@ -181,8 +176,8 @@ def test_parallel(multiprobe_probe: Bench) -> None:
 
 @pytest.mark.probe_rs
 def test_parallel_probe_rs(multiprobe_probe: Bench) -> None:
-    """A `probe-rs read` loop on every port at once, 15 runs each: every run
-    succeeds and reads its own board's CPUID."""
+    """`probe-rs read`s running on every port at once all succeed and each reads its
+    own board's CPUID."""
     bench = multiprobe_probe
     failures = Failures()
     cpuid = {}
@@ -207,8 +202,8 @@ def test_parallel_probe_rs(multiprobe_probe: Bench) -> None:
 
 
 def resume(bench: Bench, port: Port, ram: int | None = None) -> None:
-    """Best effort: put a board's RAM word back and let its core run, in a
-    fresh session."""
+    """Put a board's RAM word back and let its core run, in a fresh session; best
+    effort."""
     try:
         with bench.dap(port.index) as p:
             p.attach()
@@ -222,10 +217,10 @@ def resume(bench: Bench, port: Port, ram: int | None = None) -> None:
 def hold(
     bench: Bench, held: Port, disturb: Callable[[list[Port]], Callable[[], None]], what: str
 ) -> None:
-    """Halt the core on `held` and write its RAM marker, then keep reading
-    CPUID and the marker through that one session, never re-attaching, while
-    `disturb(others)` runs in another thread. Afterwards the session still
-    reads both, and the core is still halted."""
+    """Halt `held`'s core and write its RAM marker, then keep reading CPUID and the
+    marker through that one session, never re-attaching, while `disturb(others)` runs
+    in another thread. Assert every read was right and the core is still halted with
+    the marker in place."""
     others = [pt for pt in bench.ports if pt.index != held.index]
     name = f"port {held.index} ({held.chip})"
     original = None
@@ -270,9 +265,8 @@ def hold(
 
 
 def test_held_session_survives_traffic(multiprobe_probe: Bench) -> None:
-    """For each port: a halted session held there (`hold`) while the other
-    ports, from their own sessions, attach (a line reset and the JTAG-to-SWD
-    switch), read blocks and line-reset again, 30 times each."""
+    """A halted session on each port (`hold`) is undisturbed while the other ports
+    attach, read blocks and line-reset from their own sessions."""
     bench = multiprobe_probe
     failures = Failures()
 
@@ -298,9 +292,8 @@ def test_held_session_survives_traffic(multiprobe_probe: Bench) -> None:
 
 @pytest.mark.probe_rs
 def test_held_session_survives_probe_rs(multiprobe_probe: Bench) -> None:
-    """For each port: a halted session held there (`hold`) while every other
-    port runs 8 `probe-rs read`s, each a full attach and detach (which powers
-    that port's DP down), all of them succeeding."""
+    """A halted session on each port (`hold`) is undisturbed while every other port
+    runs `probe-rs read`s, each a full attach and a detach that powers its DP down."""
     bench = multiprobe_probe
     failures = Failures()
 
@@ -322,15 +315,10 @@ def test_held_session_survives_probe_rs(multiprobe_probe: Bench) -> None:
 
 
 def test_split_sequence(multiprobe_probe: Bench) -> None:
-    """On each port whose DP locks out after a protocol error: lock it out,
-    then send the JTAG-to-SWD switch a byte at a time, with every other port's
-    attach, block read and line reset between the pieces. Only the whole
-    sequence's 56-cycle line resets can bring the DP back, so its DPIDR
-    answering afterwards shows every piece reached this port's wire, in
-    order, with none dropped or sent to another port. (A clock edge leaked
-    onto this port would only lengthen a line reset, so this can't see one:
-    `test_split_request` does.) A port that doesn't lock out (a DPv1 DP)
-    can't show this, so it only takes part as traffic."""
+    """A JTAG-to-SWD switch sent a byte at a time, with other ports' traffic between
+    the pieces, reaches its own port's wire whole and in order: only the whole sequence
+    brings a locked-out DP back. A port whose DP doesn't lock out (DPv1) only adds
+    traffic; leaked clock edges are `test_split_request`'s to catch."""
     bench = multiprobe_probe
     failures = Failures()
     pieces = [
@@ -368,10 +356,9 @@ def test_split_sequence(multiprobe_probe: Bench) -> None:
 def manual_dpidr_read(
     p: dap.Dap, split_at: int = 8, between: Callable[[], None] = lambda: None
 ) -> tuple[int, int]:
-    """Read DPIDR without DAP_Transfer: the request header's first `split_at`
-    bits and then the rest go out by DAP_SWJ_Sequence, with `between` run
-    after the first piece; the rest of the read is captured with
-    DAP_SWD_Sequence, and the line idled low. Returns the (ACK, data)."""
+    """Read DPIDR without DAP_Transfer and return (ACK, data). The request header goes
+    out as two DAP_SWJ_Sequence pieces split after bit `split_at`, with `between` run
+    after the first; the rest of the read is captured with DAP_SWD_Sequence."""
     p.swj_sequence(split_at, bytes([DPIDR_READ_HEADER & ((1 << split_at) - 1)]))
     between()
     if split_at < 8:
@@ -384,7 +371,8 @@ def manual_dpidr_read(
 def other_ports_traffic(
     opened: dict[int, dap.Dap], others: list[Port], failures: Failures, what: str
 ) -> Callable[[], None]:
-    """An attach, block read and line reset on each of `others`, in turn."""
+    """Return a function that attaches, reads a block and line-resets each of `others`
+    in turn."""
 
     def run() -> None:
         for other in others:
@@ -398,14 +386,10 @@ def other_ports_traffic(
 
 
 def test_split_request(multiprobe_probe: Bench) -> None:
-    """On each port: a DPIDR read whose 8-bit request header goes out by hand
-    as two DAP_SWJ_Sequence pieces, split at each of `HEADER_SPLITS`, with every
-    other port's attach, block read and line reset between them, its ACK and
-    data then captured with DAP_SWD_Sequence. A clock edge that traffic put on
-    this port's wire would clock its released (high) SWDIO into the header,
-    which the DP rejects with no ACK, so every read answering OK with the
-    port's DPIDR shows none did. Each port first reads DPIDR the same way
-    unsplit and with no traffic, to show the framing."""
+    """Other ports' traffic between the pieces of a hand-sent DPIDR request header puts
+    no clock edge on this port's wire: one would clock released (high) SWDIO into the
+    header and the DP wouldn't ACK it. Each port first reads DPIDR unsplit, to show the
+    framing works."""
     bench = multiprobe_probe
     failures = Failures()
     with sessions(bench) as opened:
@@ -432,10 +416,9 @@ def test_split_request(multiprobe_probe: Bench) -> None:
 
 @pytest.mark.probe_rs
 def test_reset_isolation(multiprobe_probe: Bench) -> None:
-    """With every board halted through its own session: on each port in turn,
-    DAP_ResetTarget (the core leaves halt exactly when Execute = 1), then its
-    session closed and `probe-rs reset` run there. Every other core stays
-    halted, read through its session that was open the whole time."""
+    """DAP_ResetTarget and `probe-rs reset` on one port leave every other port's core
+    halted, read through sessions held open throughout. DAP_ResetTarget un-halts its own
+    core exactly when it reports Execute = 1."""
     bench = multiprobe_probe
     opened = {pt.index: dap.Dap(bench.serial, iface=pt.index) for pt in bench.ports}
     live: set[int] = set()
@@ -479,11 +462,9 @@ def test_reset_isolation(multiprobe_probe: Bench) -> None:
 
 @pytest.mark.usb
 def test_reconfigure_every_interface(multiprobe_probe: Bench) -> None:
-    """60 rounds of 0 to 5 DPIDR requests on each interface (a different count
-    on each, so their bulk data toggles sit at mixed parities), then every
-    interface released, SET_CONFIGURATION re-sent and every interface
-    claimed again: one more read on each is answered. The host resets every
-    bulk endpoint's toggle, so the probe must reset all of them too."""
+    """A SET_CONFIGURATION re-sent while the interfaces' bulk data toggles sit at mixed
+    parities resets all of them, as the host resets its own: every interface answers
+    its next read."""
     import usb.core
     import usb.util
 

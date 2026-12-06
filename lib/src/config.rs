@@ -1,6 +1,5 @@
-//! Pin assignments and the SWD clock. Every build takes its SWD pins from `PORTS`, so
-//! editing a row (or another pin constant here) is all a remap needs; the build checks
-//! the result (`pins.rs`) and refuses a pin that doesn't exist or is already taken.
+//! Pin assignments and the default SWD clock. Editing a `PORTS` row or a pin constant here
+//! is all a remap needs; `pins.rs` checks the result at build time.
 
 /// The SWD pins of one target port, a row of `PORTS`. Putting a port on the wire moves
 /// SPI2 onto its row.
@@ -18,23 +17,17 @@ pub struct Port {
     pub enable: Option<u8>,
 }
 
-/// The port table of a single-port build: one row, the default wiring (see the README).
-/// SWDIO is driven on 5 and read back on 3, both wired to the target's SWDIO pin.
+/// The port table of a single-port build: one row, the default wiring (see
+/// docs/hardware.md#pins).
 #[cfg(not(feature = "multiport"))]
 #[rustfmt::skip]
 pub const PORTS: [Port; 1] = [
     Port { swclk: 6, swdio: 5, swdio_sense: 3, nreset: Some(7), enable: None },
 ];
 
-/// The port table, the same default for both multiport modes, so one wiring serves
-/// either build. Each board has its own SWDIO (doubling as sense) and its own SWCLK,
-/// with no nRESET and no enables. A port off the wire has its SWCLK held low, so its
-/// board sees no clock edges.
-///
-/// Lines mode also accepts a table that shares SWCLK or nRESET between ports;
-/// `multiprobe` doesn't, since every port's session stays live while another has the
-/// wire. These pins take GPIOs 8 and 9 (the current monitor's I²C), so this table
-/// builds only without an INA chip.
+/// The port table of both multiport modes, so one wiring serves either build. It uses
+/// GPIO 8 and 9, the current monitor's I²C, so it builds only without an INA chip. Each
+/// mode's rules for the table are in docs/multiport.md#the-port-table.
 #[cfg(feature = "multiport")]
 #[rustfmt::skip]
 pub const PORTS: [Port; 4] = [
@@ -44,11 +37,11 @@ pub const PORTS: [Port; 4] = [
     Port { swclk: 10, swdio: 11, swdio_sense: 11, nreset: None, enable: None },
 ];
 
-/// Number of target ports: 1 unless a multiport mode is on.
+/// Number of target ports.
 pub const PORT_COUNT: usize = PORTS.len();
 
-/// Data pin of the onboard WS2812 status LED (`neopixel` feature). 48, as on the
-/// ESP32-S3-DevKitC-1 v1.0; other boards differ (the DevKitC-1 v1.1 uses 38).
+/// Data pin of the onboard WS2812 status LED (`neopixel` feature). It differs between
+/// boards: see docs/hardware.md#status-led.
 pub const PIN_NEOPIXEL: u8 = 48;
 /// Data pin of the per-port status LED strip (`multiport` with `neopixel`): a chain
 /// of `PORT_COUNT` WS2812s, LED *n* showing port *n*, nearest the probe first. `None`
@@ -67,13 +60,7 @@ pub const PIN_USB_DM: u8 = 19;
 pub const PIN_USB_DP: u8 = 20;
 
 /// SWD clock in Hz until a host sets one with `DAP_SWJ_Clock`, and again once its
-/// session ends. The background poll runs at it between host sessions. Must be a speed
-/// SPI2 can make exactly (80 MHz divided by `pre × n`, `pre` 1–16, `n` 2–64); the build
-/// checks.
-///
-/// How fast a target can be clocked is set by the SWDIO rise time, not the ESP32: the
-/// pad is open-drain, so a host-driven `1` is high-Z and the line is pulled up by the
-/// target (~13 kΩ on an nRF52840) against the cable capacitance. A target with a weaker
-/// pull-up (~50-80 kΩ, e.g. RP2040) needs a slower clock from its host, or an external
-/// pull-up on SWDIO.
+/// session ends; the background poll runs at it. Must be a speed SPI2 can make exactly
+/// (see docs/swd-driver.md#clock-speed); the build checks. A target with a weak SWDIO
+/// pull-up may need slower (see docs/hardware.md#swdio-and-the-pull-up).
 pub const SWD_DEFAULT_FREQ_HZ: u32 = 2_000_000;
