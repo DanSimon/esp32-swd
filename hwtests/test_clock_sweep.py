@@ -70,7 +70,8 @@ def mhz(hz: int) -> str:
 
 
 def read_flash(p: dap.Dap, base: int) -> list[int]:
-    """Return `FLASH_KIB` KiB of words read from `base`, raising `DapError` on any failure."""
+    """Return `FLASH_KIB` KiB of words read from `base`, raising `DapError` on a failed
+    or short transfer."""
     words: list[int] = []
     for kib in range(FLASH_KIB):
         p.expect_ok(p.transfer([(dap.AP_W_TAR, base + 1024 * kib)]), "TAR write")

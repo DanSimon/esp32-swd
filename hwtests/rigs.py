@@ -1,7 +1,7 @@
 """Rigs for the hardware tests: one per probe build, each a `dut` probe from the probectl
 inventory running that build, plus the boards on its ports. `Bench` reaches a port the same
-way on every build, so a test written against ports runs on all of them. README.md
-(Probes and rigs, Boards, Polling) describes how a rig finds, leases and sets up its probe."""
+way on every build; hwtests/README.md (Probes and rigs, Boards, Polling) describes how a
+rig finds, leases and sets up its probe."""
 
 from __future__ import annotations
 
@@ -171,7 +171,7 @@ class ProbeRig(BenchRig["Bench"]):
     """The `dut` probe running one build, with the boards placed on it. `matches`
     picks the build out of a probe's status by its port mode; `multiport` says
     whether the build needs an inventory probe with several ports or one. See
-    README.md#probes-and-rigs for how the rig picks and leases its probe."""
+    hwtests/README.md#probes-and-rigs for how the rig picks and leases its probe."""
 
     def __init__(
         self, name: str, matches: Callable[[Status], bool], multiport: bool, description: str
@@ -369,7 +369,7 @@ class ProbeRig(BenchRig["Bench"]):
     def verify(self) -> None:
         """Check each port's board against the inventory, then put every board in the
         known state (`known_state`). Raise, naming the port, if a board doesn't answer
-        or reads a DPIDR or device ID other than the inventory's (README.md#boards
+        or reads a DPIDR or device ID other than the inventory's (hwtests/README.md#boards
         gives the rules). A DPIDR the inventory lacks is kept for `ports`."""
         from . import known_state  # which imports this module
 

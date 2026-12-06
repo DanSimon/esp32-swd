@@ -1,6 +1,6 @@
 """The known state the suite puts every board in before testing: erased, no watchdog
 running, and the core idling in a small image built here, at the port's `flash` (past any
-boot block, see `chips`). README.md#known-state describes the procedure."""
+boot block, see `chips`). hwtests/README.md#known-state describes the procedure."""
 
 from __future__ import annotations
 

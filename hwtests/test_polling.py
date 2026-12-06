@@ -135,10 +135,9 @@ def test_off_stops_reports(probe: Bench) -> None:
 
 
 def test_wire_quiet(probe: Bench) -> None:
-    """With polling off the probe leaves the wire alone: a locked-out DP stays silent after
-    `DAP_Disconnect`. With polling on it answers, which shows the test can see a poll.
-
-    Skips when no board's DP locks out after a bad-parity request."""
+    """Check that with polling off a locked-out DP stays silent after `DAP_Disconnect`, and
+    that with polling on it answers, so the test can see a poll. Skips when no board's DP
+    locks out after a bad-parity request."""
     checked = 0
     for port in probe.ports:
         what = f"port {port.index}"

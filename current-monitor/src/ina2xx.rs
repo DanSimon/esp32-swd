@@ -31,7 +31,7 @@ const INA228_EXPECTED_DEVICE_ID: u16 = 0x228;
 /// The chips' I²C address with A0 and A1 grounded.
 pub const DEFAULT_ADDR: u8 = 0x40;
 
-/// One reading.
+/// Bus voltage, current and power from one read.
 #[derive(Debug, Clone, Copy)]
 pub struct Measurement {
     /// Bus voltage in millivolts.
@@ -42,7 +42,7 @@ pub struct Measurement {
     pub power_mw: f32,
 }
 
-/// A driver error.
+/// Ways a driver call can fail.
 #[derive(Debug)]
 pub enum Error<E> {
     /// The I²C transaction failed.

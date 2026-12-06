@@ -489,7 +489,7 @@ class Dap:
         """Connect, switch the wire to SWD and return DPIDR, touching nothing past the
         DP, so it works on a board whose debug port is closed, where `attach` fails.
         Tries each of `MULTIDROP_TARGETS` before a plain JTAG-to-SWD switch; that
-        order matters (README.md#boards)."""
+        order matters (hwtests/README.md#boards)."""
         self.connect()
         self.transfer_configure()
         for targetsel in MULTIDROP_TARGETS:

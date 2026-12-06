@@ -16,7 +16,8 @@ pytestmark = pytest.mark.current
 # probe's retry interval for a missing INA (see docs/hardware.md#current-monitor).
 FIRST_READING_S = 3.0
 # Long enough for a fresh reading after the target changes state: it must cover the
-# probe's reading interval plus the INA's own averaging time.
+# probe's reading interval plus the INA's own averaging time (see
+# docs/vendor-commands.md, `DAP_Vendor4`).
 SETTLE_S = 0.8
 # Readings averaged for each side of a comparison.
 SAMPLES = 20

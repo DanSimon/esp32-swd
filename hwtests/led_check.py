@@ -2,7 +2,7 @@
 one probe through each state, check what it reports there, say what each LED should show
 and ask y/n. Run from this directory with
 `uv run --no-project --with-editable ../tools --with pyusb python led_check.py [--serial S]`
-(see README.md#led-check)."""
+(see hwtests/README.md#led-check)."""
 
 from __future__ import annotations
 

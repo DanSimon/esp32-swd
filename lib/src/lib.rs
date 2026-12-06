@@ -32,9 +32,10 @@ use esp_hal::usb_serial_jtag::UsbSerialJtag;
 /// Peripherals `run()` owns. `rmt` drives the status LED; `timg1` is the hang watchdog's.
 ///
 /// `run` also takes, by number, the GPIOs `config.rs` assigns it: the `PORTS` table's
-/// pads, `PIN_NEOPIXEL`, `PIN_PORT_LEDS` and `PIN_PORT_BUTTON`. The build checks keep
-/// those off one another and off `PIN_I2C_SCL`/`SDA` (the binary's, for the current
-/// monitor); a binary that drives a GPIO of its own must stay off them too.
+/// pads, `PIN_NEOPIXEL`, `PIN_PORT_LEDS` (multiport builds) and `PIN_PORT_BUTTON` (lines
+/// mode). The build checks keep those off one another and off `PIN_I2C_SCL`/`SDA` (the
+/// binary's, for the current monitor); a binary that drives a GPIO of its own must stay
+/// off them too.
 pub struct Peripherals {
     #[cfg(feature = "neopixel")]
     pub rmt: peripherals::RMT<'static>,
