@@ -1,27 +1,7 @@
-"""Rigs for the hardware tests: one per probe build (single-port,
-multiport-lines, multiprobe), each an esp32-swd probe running that build plus
-every board placed on its ports, as the machine's probectl inventory records
-them. `Bench` hides how a build reaches a port (selecting it, or opening its own
-interface), so a test written against ports runs on every build.
-
-Only probes the inventory labels `esp32-swd = "dut"` are used, and each rig
-only those with the right port count for its build: one for single-port, more
-for the multiport builds. A rig asks each of them which build it runs and
-leases the whole probe running its own, so several such probes, one per build,
-can be plugged in at once. The probes run whatever firmware was last flashed to
-them: flash each with its build from the tree under test before a run, since
-these rigs don't build or flash it.
-
-A probe someone else holds isn't asked; if that leaves a rig with no probe known
-to run its build, the rig leases the probes of its port count it couldn't ask,
-so the run stops naming their holder (or waits for them), and picks among them
-once it holds them. The first test on a rig checks each port's board against
-the inventory, by DPIDR and device ID, then erases it and flashes it with the
-suite's own image (`known_state`), whatever was on it before.
-
-The tests expect every port polled, so a rig turns polling on everywhere before
-its first test and again after each one, and puts back the setting it found
-when the session releases the probe."""
+"""Rigs for the hardware tests: one per probe build, each a `dut` probe from the probectl
+inventory running that build, plus the boards on its ports. `Bench` reaches a port the same
+way on every build; hwtests/README.md (Probes and rigs, Boards, Polling) describes how a
+rig finds, leases and sets up its probe."""
 
 from __future__ import annotations
 
@@ -41,12 +21,12 @@ from swdprobe import CurrentStats, Probe, ProbeBusy, Status, SwdProbeError, list
 
 from . import chips, dap
 
-#: The project the rigs find their probe and lease it under, in the probectl inventory.
+#: The probectl inventory project the rigs find and lease their probe under.
 PROJECT = "esp32-swd"
 #: The label (for `PROJECT`) of a probe these tests may flash, reboot and drive.
 PROBE_PROFILE = "dut"
-#: The RAM word a port's lines-mode and multiprobe tests scribble on (and restore).
-#: Every chip the suite has run on has RAM there.
+#: The RAM word a port's lines-mode and multiprobe tests overwrite (and restore); every
+#: board needs RAM there.
 DEFAULT_RAM = 0x2000_0000
 #: The size of the suite's image (`known_state`), and the most any test reads from flash.
 IMAGE_BYTES = 4096
@@ -56,12 +36,10 @@ _REGION = re.compile(r"^\s*(\w+):\s+0x([0-9a-fA-F]+)\.\.0x([0-9a-fA-F]+)")
 
 @cache
 def flash_base(chip: str) -> int:
-    """Where the suite's image goes in `chip`'s flash: the start of the first
-    NVM region in probe-rs's memory map for it that holds the image, so it's
-    where `probe-rs download` accepts it, past any boot block the chip needs
-    there (`chips.image_offset`). Raises, naming the chip, if there's none, or
-    if it isn't on a TAR auto-increment boundary (block reads from it would
-    wrap)."""
+    """Return where the suite's image goes in `chip`'s flash: the start of the first
+    probe-rs NVM region that holds it, past any boot block (`chips.image_offset`).
+    Raise RuntimeError, naming the chip, if there's none or it isn't on a TAR
+    auto-increment boundary (block reads from it would wrap)."""
     try:
         out = subprocess.run(
             ["probe-rs", "chip", "info", chip], capture_output=True, text=True, timeout=30
@@ -89,10 +67,9 @@ def flash_base(chip: str) -> int:
 
 @dataclass(frozen=True)
 class Port:
-    """The board on one probe port: its probe-rs chip name and the DPIDR an
-    attach reads, where its main flash starts (where the suite's image goes,
-    and where tests read code), plus a RAM word tests may overwrite while the
-    core is halted (and restore)."""
+    """The board on one probe port. `flash` is where the suite's image goes and tests
+    read code; `ram` is a word tests may overwrite (and restore) while the core is
+    halted."""
 
     index: int
     chip: str
@@ -102,7 +79,7 @@ class Port:
 
 
 def build_name(status: Status) -> str:
-    """The rig name of the build a probe reports running."""
+    """Return the rig name of the build `status` reports."""
     if status.multiprobe:
         return "multiprobe"
     if status.multiport_lines:
@@ -111,32 +88,30 @@ def build_name(status: Status) -> str:
 
 
 def serial_of(probe: probectl.Probe) -> str:
-    """The USB serial in an inventory probe's `VID:PID:SERIAL` selector."""
+    """Return the USB serial in an inventory probe's `VID:PID:SERIAL` selector."""
     return probe.selector.rsplit(":", 1)[-1].upper()
 
 
 def usb_probe(probe: probectl.Probe) -> Probe | None:
-    """The esp32-swd on USB that is the inventory's `probe`, or None."""
+    """Return the esp32-swd on USB that is the inventory's `probe`, or None."""
     serial = serial_of(probe)
     return next((p for p in list_probes() if p.serial.upper() == serial), None)
 
 
 #: Each present `dut` probe in the inventory, by name, as the scan found it.
 _probes: dict[str, probectl.Probe] = {}
-#: Each `dut` probe's build, by inventory name, once asked. A probe's build
-#: doesn't change during a session, and asking means claiming the probe, so
-#: each one is asked once.
+#: Each `dut` probe's build, by inventory name, once asked. Asking claims the probe, so
+#: each is asked once a session.
 _builds: dict[str, Status] = {}
-#: `dut` probes the scan didn't ask, and why: someone held a lease on them, or
-#: another client had them claimed. They aren't asked again before this session
-#: holds them, so a probe another session is testing stays alone.
+#: `dut` probes the scan didn't ask, and why (leased by someone, or claimed by another
+#: client). They aren't asked again until this session holds them, so a probe another
+#: session is testing is left alone.
 _unasked: dict[str, str] = {}
 
 
 def _scan_builds() -> None:
-    """Ask each present `dut` probe not yet asked which build it runs. Probes
-    with a port leased by someone else are left alone; nothing else on USB is
-    touched, and no target is."""
+    """Ask each present `dut` probe not yet asked which build it runs, skipping those
+    with a port leased by someone else. Touches no other USB device and no target."""
     bench = session_bench()
     held = bench.status()
     for probe in bench.find_probes(PROJECT, PROBE_PROFILE):
@@ -158,8 +133,8 @@ def _scan_builds() -> None:
 
 
 def _ask(probe: probectl.Probe) -> Status:
-    """The build `probe` runs, asking it now (once this session holds it) if
-    the scan couldn't."""
+    """Return the build `probe` runs, asking it now if the scan couldn't; the session
+    must hold it by then."""
     if probe.name not in _builds:
         found = usb_probe(probe)
         if found is None:
@@ -172,7 +147,7 @@ def _ask(probe: probectl.Probe) -> Status:
 
 
 def _known_builds() -> str:
-    """What's known of each `dut` probe's build, for messages and the rig
+    """Return what's known of each `dut` probe's build, for messages and the rig
     listing (`probe-a runs multiprobe; probe-b not asked (leased by …)`)."""
     parts = [f"{name} runs {build_name(status)}" for name, status in sorted(_builds.items())]
     parts += [f"{name} not asked ({why})" for name, why in sorted(_unasked.items())]
@@ -181,10 +156,10 @@ def _known_builds() -> str:
 
 @dataclass(frozen=True)
 class Plan:
-    """What a rig leases for the session, worked out once from the build scan:
-    the one `dut` probe known to run its build (`known`), else every `dut`
-    probe the scan couldn't ask, to pick from once they're held. `problem`
-    says why there's nothing to lease, and `here` is the rig's `available()`."""
+    """What a rig leases for the session: the one `dut` probe known to run its build
+    (`known`), else every fitting `dut` probe the scan couldn't ask, to pick from once
+    they're held. `problem` says why there's nothing to lease; `here` is the rig's
+    `available()`."""
 
     probes: tuple[str, ...]
     here: bool | None
@@ -193,15 +168,10 @@ class Plan:
 
 
 class ProbeRig(BenchRig["Bench"]):
-    """The `dut` probe running one build, with the boards placed on it.
-    `matches` picks the build out of a probe's status; only the port mode
-    decides it. Only `dut` probes whose inventory port count fits the build
-    are considered: one port if `multiport` is false, several if it's true.
-    The rig leases that probe, all its ports, by name. If no `dut` probe is
-    known to run the build because one couldn't be asked (someone else held
-    it, say), it leases those of the right port count it couldn't ask, so the
-    run waits for or names their holders, and `detect` asks them which build
-    they run."""
+    """The `dut` probe running one build, with the boards placed on it. `matches`
+    picks the build out of a probe's status by its port mode; `multiport` says
+    whether the build needs an inventory probe with several ports or one. See
+    hwtests/README.md#probes-and-rigs for how the rig picks and leases its probe."""
 
     def __init__(
         self, name: str, matches: Callable[[Status], bool], multiport: bool, description: str
@@ -230,15 +200,14 @@ class ProbeRig(BenchRig["Bench"]):
         return f"{PROJECT}={PROBE_PROFILE}"
 
     def fits(self, name: str) -> bool:
-        """Whether the scanned `dut` probe `name` has the port count of this
-        rig's build, so a probe wired for another build is never picked, even
-        before it's asked which build it runs."""
+        """Return whether the scanned `dut` probe `name` has this rig's port count, so
+        a probe wired for another build is never picked, even before it's asked."""
         probe = _probes.get(name)
         return probe is not None and (probe.ports > 1) == self.multiport
 
     def plan(self) -> Plan:
-        """The session's plan: worked out on first use, then kept until the
-        lease is released, so `resources` and `leased` agree on it."""
+        """Return the session's plan, worked out on first use and kept until the lease
+        is released, so `resources` and `leased` agree on it."""
         if self._plan is None:
             _scan_builds()
             running = sorted(
@@ -266,25 +235,24 @@ class ProbeRig(BenchRig["Bench"]):
         return self._plan
 
     def _ports_text(self) -> str:
-        """The port count this rig's probes have, for messages."""
         return "with several ports" if self.multiport else "with one port"
 
     def resources(self) -> list[Resource]:
-        """Every probe in the plan, whole."""
+        """Return every probe in the plan, whole."""
         return [ProbeTarget(name) for name in self.plan().probes]
 
     def available(self) -> bool | None:
-        """True when one `dut` probe on USB runs this build. None when that
-        isn't known, so the run selects the rig and the lease or `detect` says
-        why: a `dut` probe couldn't be asked, or several run the build. Else
-        False."""
+        """Return True when one `dut` probe on USB runs this build, False when none
+        does, and None when that isn't known (a probe couldn't be asked, or several run
+        the build), so the run selects the rig and the lease or `detect` says why."""
         if not super().available():
             return False
         return self.plan().here
 
     def leased(self, lease: probectl.Lease | None) -> None:
-        """Take the plan's probes from the session's lease, and the rig's own
-        if it's known; forget the plan and the DPIDRs read once released."""
+        """Take the plan's probes from the session's lease, and the rig's own if it's
+        known. On release (None), put polling back and forget the plan and the DPIDRs
+        read."""
         self._read = {}
         if lease is None:
             self._restore_polling()
@@ -308,8 +276,8 @@ class ProbeRig(BenchRig["Bench"]):
         client.set_polling(True)
 
     def _restore_polling(self) -> None:
-        """Put polling back as the session found it, on the probe it used. A
-        probe that has gone from USB keeps whatever it has, with a warning."""
+        """Put polling back as the session found it, on the probe it used. A probe gone
+        from USB keeps what it has, with a warning."""
         found, self._found_polling = self._found_polling, None
         if found is None or self._pick is None:
             return
@@ -331,8 +299,8 @@ class ProbeRig(BenchRig["Bench"]):
             )
 
     def _choose(self) -> Pick:
-        """Of the leased probes the scan couldn't ask, the one running this
-        build, asking each now that the session holds it."""
+        """Return the leased candidate running this build, asking each now that the
+        session holds it. Raise RuntimeError unless exactly one does."""
         mine, found = [], []
         for name, pick in sorted(self._candidates.items()):
             try:
@@ -352,8 +320,8 @@ class ProbeRig(BenchRig["Bench"]):
         raise RuntimeError(f"no {self.label} probe runs the {self.name} build ({'; '.join(found)})")
 
     def _boards(self) -> list[probectl.Board]:
-        """The boards on the leased probe's ports, in port order. Every port
-        needs one."""
+        """Return the boards on the leased probe's ports, in port order. Raise
+        RuntimeError if a port has none."""
         boards = self.boards
         missing = [self.probe.port_name(n) for n in range(self.probe.ports) if n not in boards]
         if missing:
@@ -363,7 +331,7 @@ class ProbeRig(BenchRig["Bench"]):
         return [boards[n] for n in range(self.probe.ports)]
 
     def ports(self) -> list[Port]:
-        """The leased probe's ports, from the boards placed on them. A board's
+        """Return the leased probe's ports, from the boards placed on them. A board's
         DPIDR is the inventory's, else what `verify` read on it."""
         ports = []
         for n, board in enumerate(self._boards()):
@@ -399,13 +367,10 @@ class ProbeRig(BenchRig["Bench"]):
         return True
 
     def verify(self) -> None:
-        """Check each port's board against the inventory, then put them all in
-        the known state (`known_state`). An unpowered or unwired board fails
-        here, naming its port. A DPIDR the inventory records must match; one it
-        doesn't is noted as read, for `ports`. A recorded device ID must match
-        too, before anything is erased if it can be read then (a closed debug
-        port hides it), and otherwise once the erase has opened the port; one
-        that still can't be read is only a warning."""
+        """Check each port's board against the inventory, then put every board in the
+        known state (`known_state`). Raise, naming the port, if a board doesn't answer
+        or reads a DPIDR or device ID other than the inventory's (hwtests/README.md#boards
+        gives the rules). A DPIDR the inventory lacks is kept for `ports`."""
         from . import known_state  # which imports this module
 
         found = usb_probe(self.probe)
@@ -449,9 +414,9 @@ class ProbeRig(BenchRig["Bench"]):
             bench.reset_selection()
 
     def _device_id_matches(self, client: Probe, port: int, board: probectl.Board) -> bool:
-        """Check, by its device ID, that `port` has `board`, raising if it has
-        another. False if the ID can't be read; True, unchecked, if the
-        inventory doesn't record one."""
+        """Return whether `port`'s device ID shows it has `board`: True if it does or
+        the inventory records none, False if the ID can't be read. Raise WrongBoard if
+        it reads another board's."""
         if board.device_id is None:
             return True
         name = self.probe.port_name(port)
@@ -467,8 +432,8 @@ class ProbeRig(BenchRig["Bench"]):
         raise WrongBoard(f"{name} has {what}, not {board.name}; run `probectl scan`")
 
     def where(self) -> str:
-        """The `dut` probe on USB running this build, with its boards, or what
-        each `dut` probe on USB runs. Asks the probes nobody holds."""
+        """Return the rig listing's line: the `dut` probe on USB running this build,
+        with its boards, else what each `dut` probe runs. Asks the probes nobody holds."""
         bench = session_bench()
         present = [p for p in bench.find_probes(PROJECT, PROBE_PROFILE) if bench.is_present(p)]
         if not present:
@@ -505,16 +470,15 @@ class ProbeRig(BenchRig["Bench"]):
 
 
 def _boards_text(bench: probectl.Bench, probe: probectl.Probe) -> str:
-    """The boards placed on `probe`, by port, for the rig listing."""
+    """Return the boards placed on `probe`, by port, for the rig listing."""
     on = bench.boards_on(probe)
     return ", ".join(f"{probe.port_name(n)} {on[n].name}" for n in sorted(on)) or "no boards placed"
 
 
 class Bench:
-    """What a test gets: one probe (by serial), its swdprobe client and the
-    boards on its ports. A port is reached through `dap(port)` and
-    `probe_rs(..., port=)`, which select it on a build with one interface and
-    open its own interface on a multiprobe build."""
+    """What a test gets: one probe's swdprobe client and the boards on its ports.
+    `dap(port)` and `probe_rs(..., port=)` reach a port the same way on every build:
+    they select it on a one-interface build and open its own interface on multiprobe."""
 
     def __init__(self, rig: str, client: Probe, ports: list[Port]) -> None:
         self.rig = rig
@@ -528,17 +492,16 @@ class Bench:
         return f"Bench({self.rig!r}, serial={self.serial!r}, ports={len(self.ports)})"
 
     def selector(self, port: int = 0) -> str:
-        """The probe-rs selector reaching `port`, for `--probe` and
+        """Return the probe-rs selector reaching `port`, for `--probe` and
         `$PROBE_RS_PROBE`: `VID:PID-PORT:SERIAL` on a multiprobe build, else
         `VID:PID:SERIAL`, which reaches the selected port."""
         return self.client.port_selector(port)
 
     @contextmanager
     def dap(self, port: int | None = None, timeout_ms: int = dap.TIMEOUT_MS) -> Iterator[dap.Dap]:
-        """A raw CMSIS-DAP session on `port` (`with bench.dap(n) as p:`). On a
-        multiprobe build it's the port's own interface (port 0's for None).
-        Elsewhere it's the probe's one interface, with `port` selected first
-        unless it already is (None leaves the selection alone)."""
+        """Open a raw CMSIS-DAP session on `port` (`with bench.dap(n) as p:`): the
+        port's own interface on a multiprobe build (port 0's for None), else the probe's
+        one interface with `port` selected first (None leaves the selection alone)."""
         if self.multiprobe:
             with dap.Dap(self.serial, timeout_ms, iface=port or 0) as p:
                 yield p
@@ -549,15 +512,15 @@ class Bench:
             yield p
 
     def current(self, samples: int = 20, interval: float = 0.0) -> CurrentStats:
-        """`samples` distinct current-monitor readings and their summaries,
-        through swdprobe (outside a raw session, which would hold the
-        interface on a build with one). Raises `NoCurrentMonitor` on a build
-        without a monitor, or when its chip isn't answering."""
+        """Return `samples` distinct current-monitor readings and their summaries.
+        Call it outside a raw session, which would hold a one-interface build's only
+        interface. Raise `NoCurrentMonitor` on a build without a monitor, or when its
+        chip isn't answering."""
         return self.client.sample_current(samples=samples, interval=interval)
 
     def select(self, port: int) -> None:
-        """Route the probe to `port`, through swdprobe (outside a raw session).
-        Only a build with one interface has ports to select."""
+        """Select `port` through swdprobe, outside any raw session. Only a
+        one-interface build has ports to select."""
         self.client.select_port(port)
 
     def reset_selection(self) -> None:
@@ -579,10 +542,9 @@ class Bench:
     def probe_rs(
         self, command: str, *args: str, port: int = 0, timeout: float = 30
     ) -> subprocess.CompletedProcess[str]:
-        """`probe-rs <command> --probe <port's selector> <args>` on `port`
-        (selected first, on a build with one interface), so it never picks
-        another probe on the bus or another port. Returns the
-        CompletedProcess, output as text."""
+        """Run `probe-rs <command> --probe <port's selector> <args>` on `port`
+        (selected first on a one-interface build), so it never picks another probe or
+        port. Return the CompletedProcess, output as text."""
         with self.client.use_port(port) as selector:
             return subprocess.run(
                 ["probe-rs", command, "--probe", selector, *args],
@@ -592,14 +554,14 @@ class Bench:
             )
 
     def probe_rs_read(self, port: Port, addr: int, words: int) -> subprocess.CompletedProcess[str]:
-        """`probe-rs read b32` of `words` words at `addr` on `port`."""
+        """Run `probe-rs read b32` of `words` words at `addr` on `port`."""
         return self.probe_rs(
             "read", "--chip", port.chip, "b32", hex(addr), str(words), port=port.index
         )
 
 
 def read_words(stdout: str) -> list[int]:
-    """The words in `probe-rs read b32` output (`addr: word word ...` lines)."""
+    """Return the words in `probe-rs read b32` output (`addr: word word ...` lines)."""
     words = []
     for line in stdout.splitlines():
         _, sep, rest = line.partition(":")
@@ -609,7 +571,7 @@ def read_words(stdout: str) -> list[int]:
 
 
 def last_line(out: subprocess.CompletedProcess[str]) -> str:
-    """A failed command's last line of stderr, for an assert message."""
+    """Return a failed command's last line of stderr, for an assert message."""
     lines = (out.stderr or "").strip().splitlines()
     return lines[-1] if lines else f"exit {out.returncode}"
 

@@ -47,9 +47,10 @@ The build checks the table as it does a single-port one ([hardware.md](hardware.
 plus each mode's rules:
 
 - **Lines mode** may share SWCLK or nRESET between ports.
-- **Multiprobe** needs every port to have its own SWCLK, and its own nRESET or none, and
-  allows at most 4 ports, since every port's session stays live while another has the
-  wire.
+- **Multiprobe** needs every port to have its own SWCLK, and its own nRESET or none, since
+  every port's session stays live while another has the wire: a shared SWCLK would
+  line-reset an idle port's board, and a shared nRESET would reset it. It allows at most
+  4 ports, one per bulk IN endpoint the USB controller has besides EP0.
 
 ## Per-port LEDs
 

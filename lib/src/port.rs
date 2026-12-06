@@ -1,6 +1,6 @@
-//! Port pin handling: each port is a row of SWD pins in `config::PORTS` (one row on a
-//! single-port build), and `Ports` puts SPI2 on one row at a time. The pins themselves
-//! are checked at compile time (`pins.rs`).
+//! Target ports: `Ports` puts SPI2 on one `config::PORTS` row at a time and keeps each
+//! port's enable pin and polling flag; lines mode's `select` and `multiprobe`'s `route`
+//! move the wire.
 
 #[cfg(feature = "multiport-lines")]
 use embassy_sync::{blocking_mutex::raw::NoopRawMutex, mutex::Mutex};
@@ -33,20 +33,13 @@ const DEBOUNCE_MS: u64 = 30;
 #[cfg(feature = "multiport-lines")]
 const BUTTON_POLL_MS: u64 = 10;
 
-/// Whether each port is polled from boot: every port with the `poll` feature, none
-/// without it.
+/// Whether every port is polled from boot (else none is).
 const POLLED_AT_BOOT: bool = cfg!(feature = "poll");
 
 /// The enable pins, which port is on the wire and which ports are polled. In
 /// `multiprobe` it also keeps every port's nRESET, so a reset a host holds stays held
-/// while another port has the wire.
-///
-/// `Ports::new` connects SPI2 to port 0 at boot. In the multiport modes, moving the
-/// wire onto a port moves SPI2 onto its pads and holds every SWCLK pad off the wire
-/// low: lines mode selects one port at a time (by host command or a button that cycles
-/// ports); `multiprobe` routes the wire to each USB interface's own port for each of
-/// its commands. Which ports the poll task may look at is a per-port setting that
-/// outlasts host sessions and port switches.
+/// while another port has the wire. Polling flags outlast host sessions and port
+/// switches.
 pub struct Ports {
     enables: [Option<Output<'static>>; PORT_COUNT],
     /// Each port's nRESET while it's off the wire; the port on the wire has lent its own
@@ -60,10 +53,10 @@ pub struct Ports {
 }
 
 impl Ports {
-    /// Take the enable pins and connect `swd`, which starts on no pads, to port 0. A
+    /// Takes the enable pins and connects `swd`, which starts on no pads, to port 0. A
     /// single-port or lines-mode build enables only port 0's board, before its lines go
     /// on (the order `select` uses); `multiprobe` enables every board, for good. Every
-    /// other port's SWCLK is held low from boot, as moving the wire away leaves it.
+    /// other port's SWCLK is held low, as moving the wire away leaves it.
     pub fn new(swd: &mut SwdDriver) -> Self {
         let enables = core::array::from_fn(|i| {
             PORTS[i].enable.map(|n| {
@@ -97,21 +90,22 @@ impl Ports {
         ports
     }
 
+    /// Returns the port on the wire.
     pub fn selected(&self) -> usize {
         self.selected
     }
 
-    /// Whether the poll task may look at `port`.
+    /// Returns whether the poll task may look at `port`.
     pub fn polled(&self, port: usize) -> bool {
         self.polled & 1 << port != 0
     }
 
-    /// Bit *n* set while port *n* is polled.
+    /// Returns the polled ports as a mask, bit *n* for port *n*.
     pub fn polled_mask(&self) -> u32 {
         self.polled
     }
 
-    /// Let the poll task look at `port`, or keep it off.
+    /// Lets the poll task look at `port`, or keeps it off.
     pub fn set_polled(&mut self, port: usize, on: bool) {
         if on {
             self.polled |= 1 << port;
@@ -120,7 +114,7 @@ impl Ports {
         }
     }
 
-    /// Drive `port`'s enable pin, if it has one, and wait for the board to settle.
+    /// Drives `port`'s enable pin, if it has one, and waits for the board to settle.
     fn enable(&mut self, port: usize, on: bool) {
         if let Some(pin) = &mut self.enables[port] {
             pin.set_level(Level::from(on));
@@ -129,7 +123,7 @@ impl Ports {
     }
 }
 
-/// Move SPI2 from the selected port's pads onto `to`'s, holding the old SWCLK low.
+/// Moves SPI2 from the selected port's pads onto `to`'s, holding the old SWCLK low.
 /// `between` runs once every line that moves is off and before any is on again.
 #[cfg(feature = "multiport")]
 fn move_wire(wire: &mut Wire, to: usize, between: impl FnOnce(&mut Ports, usize)) {
@@ -142,7 +136,7 @@ fn move_wire(wire: &mut Wire, to: usize, between: impl FnOnce(&mut Ports, usize)
     wire.ports.selected = to;
 }
 
-/// Switch the wire to `port`. Returns false if `port` is out of range. Ends `session`,
+/// Switches the wire to `port`, returning false if it's out of range. Ends `session`,
 /// the host's, since it was talking to another board (which releases its nRESET).
 #[cfg(feature = "multiport-lines")]
 pub fn select(wire: &mut Wire, session: &mut PortSession, port: usize) -> bool {
@@ -172,10 +166,10 @@ pub fn select(wire: &mut Wire, session: &mut PortSession, port: usize) -> bool {
     true
 }
 
-/// Put `port` on the wire for one of its interface's commands (or a poll), keeping every
-/// session and enable as it is. With its own SWCLK, a board off the wire sees no clock
-/// edges, so its SWD state just pauses where its host left it. Its nRESET stays on its
-/// own pad, at whatever level its host left it.
+/// Puts `port` on the wire for one of its interface's commands (or a poll), keeping every
+/// session and enable as it is. A board off the wire sees no clock edges on its own
+/// SWCLK, so its SWD state pauses where its host left it, and its nRESET stays on its own
+/// pad at the level its host left.
 #[cfg(feature = "multiprobe")]
 pub fn route(wire: &mut Wire, port: usize) {
     if port == wire.ports.selected {
@@ -188,9 +182,8 @@ pub fn route(wire: &mut Wire, port: usize) {
     wire.adiv5.swd.swap_nreset(nreset);
 }
 
-/// Drive SWCLK pad `n` low as a plain GPIO, so a board off the wire sees no clock
-/// edges: with its own SWCLK, its SWD state just pauses where its host left it. Only
-/// for the pads not on SPI2 at boot; a port switch keeps them low itself.
+/// Drives SWCLK pad `n` low as a plain GPIO, so its board sees no clock edges. Only for
+/// the pads not on SPI2 at boot; a port switch keeps the others low itself.
 fn hold_low(n: u8) {
     // SAFETY: `n` is a `PORTS` SWCLK pad not connected to SPI2, and the table's compile
     // checks keep it off every other pin the probe uses. Dropping the `Flex` leaves the

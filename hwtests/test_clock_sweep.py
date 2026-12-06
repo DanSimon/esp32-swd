@@ -1,14 +1,5 @@
-"""The SWD clock sweep: how fast each board on the rig works, and how much faster
-that makes reads and flashing. Skips unless the run passes `--clock-sweep`;
-add `-rP` to see its results table, which it prints rather than writes.
-
-On each port, at each speed in `SPEEDS`, slowest first: 1000 DPIDR reads, then
-1024 random words written to RAM with DAP_TransferBlock and read back, then
-64 KiB read from flash (timed, and compared with a read at the default clock). A speed fails at
-its first error. A board stops going up after two failed speeds in a row. Then
-`probe-rs download` of the suite's image is timed at 1 MHz, 2 MHz and the fastest
-speed the board passed at. Only a failure at 2 MHz, the default clock, fails
-the test."""
+"""Sweeps the SWD clock to find how fast each board works and what that gains reads and
+flashing; runs only with `--clock-sweep` (see hwtests/README.md)."""
 
 import random
 import subprocess
@@ -25,8 +16,7 @@ from .rigs import Bench, Port, last_line
 
 pytestmark = pytest.mark.clock
 
-#: The speeds swept, slowest first, up to SPI2's fastest: each is one SPI2 makes
-#: exactly.
+#: The speeds swept, slowest first, up to SPI2's fastest; SPI2 makes each one exactly.
 SPEEDS = (
     100_000,
     500_000,
@@ -68,7 +58,7 @@ PROBE_RS_TIMEOUT_S = 120.0
 
 @dataclass
 class Result:
-    """One speed on one board: the first error, or the flash read's KiB/s."""
+    """One speed's outcome on one board: its first error, or the flash read's KiB/s."""
 
     hz: int
     error: str | None = None
@@ -80,8 +70,8 @@ def mhz(hz: int) -> str:
 
 
 def read_flash(p: dap.Dap, base: int) -> list[int]:
-    """`FLASH_KIB` KiB from `base`: one TAR write per KiB, then block reads of
-    at most `BLOCK_READ_MAX` words."""
+    """Return `FLASH_KIB` KiB of words read from `base`, raising `DapError` on a failed
+    or short transfer."""
     words: list[int] = []
     for kib in range(FLASH_KIB):
         p.expect_ok(p.transfer([(dap.AP_W_TAR, base + 1024 * kib)]), "TAR write")
@@ -97,8 +87,8 @@ def read_flash(p: dap.Dap, base: int) -> list[int]:
 
 
 def ram_round_trip(p: dap.Dap, port: Port, rng: random.Random) -> None:
-    """Write `RAM_WORDS` random words at the port's RAM word with block writes,
-    read them back with block reads, and raise at the first difference."""
+    """Write random words to the port's RAM and read them back, raising `DapError` at the first
+    difference."""
     want = [rng.getrandbits(32) for _ in range(RAM_WORDS)]
     for i in range(0, RAM_WORDS, RAM_CHUNK):
         p.expect_ok(p.transfer([(dap.AP_W_TAR, port.ram + 4 * i)]), "TAR write")
@@ -114,7 +104,7 @@ def ram_round_trip(p: dap.Dap, port: Port, rng: random.Random) -> None:
 
 
 def try_speed(bench: Bench, port: Port, hz: int, reference: list[int]) -> Result:
-    """Run one speed's checks on `port`, in a session of its own."""
+    """Return the result of one speed's checks on `port`, run in a session of its own."""
     result = Result(hz)
     try:
         with bench.dap(port.index) as p:
@@ -147,9 +137,10 @@ def try_speed(bench: Bench, port: Port, hz: int, reference: list[int]) -> Result
 
 
 def download_time(bench: Bench, port: Port, hz: int, image: Path) -> str:
-    """Time `probe-rs download` of the suite's image at `hz`, then reset the
-    board into it. `--speed` is in kHz, rounded up so the probe, which rounds
-    down, lands on `hz`."""
+    """Return how long `probe-rs download` of the image took at `hz`, or why it failed.
+
+    Resets the board into the image afterwards. `--speed` is in kHz, rounded up so the probe,
+    which rounds down, lands on `hz`."""
     speed = str(-(-hz // 1000))
     args = ["--chip", port.chip, "--speed", speed]
     start = time.perf_counter()
@@ -177,7 +168,8 @@ def download_time(bench: Bench, port: Port, hz: int, image: Path) -> str:
 
 
 def sweep_port(bench: Bench, port: Port, image: Path) -> tuple[list[Result], list[str]]:
-    """Sweep one port and return its results and its lines of the results table.
+    """Sweep one port, returning its results and its lines of the results table.
+
     Leaves the board as found: RAM put back, core running the suite's image."""
     with bench.dap(port.index) as p:
         p.attach()
@@ -222,8 +214,7 @@ def sweep_port(bench: Bench, port: Port, image: Path) -> tuple[list[Result], lis
 
 
 def test_clock_sweep(probe: Bench, request: pytest.FixtureRequest) -> None:
-    """Sweep every port of the rig (see the module docstring) and print the
-    results. Fails only if a board fails at the default 2 MHz."""
+    """Every board works at the default clock; the speeds above it are only reported."""
     if not request.config.getoption("--clock-sweep"):
         pytest.skip("the clock sweep runs only with --clock-sweep")
     table = [f"clock sweep: {probe.rig}, probe {probe.serial}"]

@@ -1,3 +1,4 @@
+# Builds for the ESP32-S3 (with `core` from source) and flashes with espflash on `cargo run`.
 [target.xtensa-esp32s3-none-elf]
 runner = "espflash flash --monitor --chip esp32s3"
 
@@ -8,7 +9,7 @@ rustflags = [
 target = "xtensa-esp32s3-none-elf"
 
 [env]
-# Embassy executor task arena size (bytes)
+# Embassy executor task arena, in bytes.
 EMBASSY_EXECUTOR_TASK_ARENA_SIZE = "65536"
 
 [unstable]

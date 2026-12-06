@@ -1,3 +1,4 @@
+# The flashable firmware: joins the probe library and the optional current monitor.
 [package]
 name         = "esp32-swd-bin"
 description  = "ESP32-S3 CMSIS-DAP v2 SWD debug probe firmware (binary)"
@@ -11,25 +12,14 @@ categories.workspace   = true
 publish      = false
 
 [features]
-# Default = what any ESP32-S3 board can run: the status LED (`PIN_NEOPIXEL` in
-# lib/src/config.rs, GPIO 48 by default; harmless on a board with nothing there) and
-# polling from boot. The current monitor is opt in, by naming its chip:
-#   Example board (INA228 + OLED):    --features ina228
-#   Bare probe, no LED, polling off:  --no-default-features
+# The default runs on any ESP32-S3 board: an LED pin with nothing on it is harmless.
+# Features are described in docs/building.md#feature-flags.
 default   = ["neopixel", "poll"]
 neopixel  = ["esp32-swd/neopixel"]
-# Every port polled from boot (the background poll drives the status LED between host
-# sessions); without it polling starts off until a host turns it on.
 poll      = ["esp32-swd/poll"]
-# Gates the current-monitor task; enabled implicitly by selecting an INA chip.
+# Internal: enabled by an INA chip feature.
 current-monitor = ["dep:current-monitor", "esp32-swd/current-monitor"]
-# Multiple target boards, each on its own SWDIO pads, selected by host command or a
-# button. The default table uses the INA chip's I2C pins, so it builds without one:
-#   --features multiport-lines
 multiport-lines = ["esp32-swd/multiport-lines"]
-# One CMSIS-DAP probe per port (a USB interface each), all usable at once. Same
-# default table as lines mode:
-#   --features multiprobe
 multiprobe = ["esp32-swd/multiprobe"]
 test-pins = ["esp32-swd/test-pins"]
 test-swd  = ["esp32-swd/test-swd"]

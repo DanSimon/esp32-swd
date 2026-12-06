@@ -90,14 +90,20 @@ what each check covers.
 
 - Every feature combination builds warning-free. There are no blanket
   `#![allow(dead_code)]` attributes, so an unused item is a real signal.
-- Docs and comments describe what the code is and why it is that way, not how it got
-  there: no change history or bug-hunt stories, which belong in commit messages. A
-  measured value says how it was measured.
 - Chip-specific code is fine where a target needs it, kept to the smallest piece that does
   the job: a TARGETSEL the poll tries, a boot block the hardware tests write. The CMSIS-DAP
   command handlers stay one implementation for every target.
-- Each source file starts with a one- or two-sentence summary of what it holds (in Rust,
-  a `//!` doc comment), and each top-level item has a doc comment.
+
+### Comments
+
+Comments say what the code guarantees and why, to a reader who has only the code.
+
+- Each source file opens with a one- or two-sentence summary (`//!` in Rust). Each public
+  item's doc comment gives its contract, what it returns, guarantees or raises.
+- Explain a mechanism once, at the code that has the constraint or in `docs/`, and point
+  to it from everywhere else.
+- State the constraint, not how the code got there: no debugging stories, rejected
+  alternatives or words like "currently" and "the bug"; those go in the commit message.
 
 ## Hardware
 

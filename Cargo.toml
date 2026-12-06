@@ -1,3 +1,5 @@
+# The firmware's Cargo workspace: the probe library, the flashable binary and the current
+# monitor.
 [workspace]
 members         = ["lib", "bin", "current-monitor"]
 default-members = ["bin"]

@@ -1,8 +1,7 @@
-"""The current monitor's readings over DAP_Vendor4: that every build answers it,
-saying whether it has a monitor, and, on a probe whose monitor is reading, that
-the readings are fresh and plausible and tell a halted core from a running one.
-The poll task keeps probing the target between host sessions, so it is part of
-every reading here."""
+"""Tests the current monitor's readings over DAP_Vendor4.
+
+The poll task keeps probing the target between host sessions, so its draw is part of every
+reading here."""
 
 import time
 
@@ -13,24 +12,24 @@ from .rigs import Bench
 
 pytestmark = pytest.mark.current
 
-# How long a built-in monitor may take to report its first reading: the probe
-# retries a missing INA every 1 s, backing off to 2 s.
+# How long a built-in monitor may take to report its first reading; it must cover the
+# probe's retry interval for a missing INA (see docs/hardware.md#current-monitor).
 FIRST_READING_S = 3.0
-# Long enough for the probe to take a reading after the target changes state:
-# one is taken every ~0.3 s, and the INA228's own averaging covers ~0.1 s.
+# Long enough for a fresh reading after the target changes state: it must cover the
+# probe's reading interval plus the INA's own averaging time (see
+# docs/vendor-commands.md, `DAP_Vendor4`).
 SETTLE_S = 0.8
 # Readings averaged for each side of a comparison.
 SAMPLES = 20
-# How far the halted and running means must differ, in mA: about half the
-# difference on an nRF54L15 board, which measured 2.989 mA running and 2.792 mA
-# halted (each with a standard deviation under 0.005 mA over 20 readings).
+# How far the halted and running means must differ, in mA: about half a board's gap
+# (see the test_current.py entry in hwtests/README.md).
 HALT_MARGIN_MA = 0.1
 
 
 def reading(probe: Bench) -> dap.Current:
-    """The monitor's reading, through a raw session on the probe's (port 0's)
-    interface, skipping the test on a build without a monitor and waiting for a
-    built-in one to answer."""
+    """Return a reading through port 0's interface, waiting up to `FIRST_READING_S` for one.
+
+    Skips the test on a build without a monitor."""
     deadline = time.monotonic() + FIRST_READING_S
     while True:
         with probe.dap() as p:
@@ -46,9 +45,8 @@ def reading(probe: Bench) -> dap.Current:
 
 
 def test_answers(probe: Bench) -> None:
-    """DAP_Vendor4 answers OK with the whole response on every build, reports
-    no monitor exactly when DAP_Vendor3's current-monitor bit is clear, and
-    zeroes the age and values when it has no reading."""
+    """Every build answers DAP_Vendor4 in full, reporting no monitor exactly when DAP_Vendor3's
+    current-monitor bit is clear, and zero values when it has no reading."""
     with probe.dap() as p:
         status = p.status()
         current = p.current()
@@ -67,9 +65,8 @@ def test_answers(probe: Bench) -> None:
 
 
 def test_readings_are_fresh(probe: Bench) -> None:
-    """Over a second the sample count goes up by at least two, every reading
-    is under a second old, and the bus voltage and current are plausible for
-    a board powered through the monitor."""
+    """Readings keep arriving, are under a second old, and show a plausible bus voltage and
+    current."""
     first = reading(probe)
     seen = [first]
     deadline = time.monotonic() + 1.0
@@ -87,10 +84,10 @@ def test_readings_are_fresh(probe: Bench) -> None:
 
 
 def test_halted_vs_running(probe: Bench) -> None:
-    """Port 0's board, idling in the suite's `b .` loop, draws a different
-    current halted than running. C_DEBUGEN stays set for both, so the
-    difference is the core and not the debug domain, and each sample is taken
-    with the raw session closed, which would otherwise hold the interface."""
+    """Port 0's board draws a measurably different current halted than running.
+
+    C_DEBUGEN stays set for both, so the difference is the core's, not the debug domain's;
+    sampling happens with the raw session closed, since it would hold the interface."""
     reading(probe)
     port = probe.ports[0].index
     try:

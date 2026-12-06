@@ -1,14 +1,14 @@
-//! Bare SWD comms test (`test-swd` feature): performs the JTAG→SWD switch, reads
-//! DPIDR, and powers up the debug domain in a loop, printing results over serial.
+//! Bare SWD comms test (`test-swd` feature): a loop of JTAG-to-SWD switch, DPIDR read and
+//! debug power-up, printing the results over serial.
 
 use embassy_time::{Duration, Timer};
 use esp_println::println;
 
 use crate::dap::swd::{Ack, Request, SwdDriver};
 
-// DP register addresses (2-bit index: addr field = A[3:2] >> 2)
-const DP_DPIDR: u8 = 0; // 0x00 read  (ABORT is also addr 0, write)
-const DP_CTRLSTAT: u8 = 1; // 0x04
+// DP register indexes, `A[3:2]`.
+const DP_DPIDR: u8 = 0;
+const DP_CTRLSTAT: u8 = 1;
 
 // CTRL/STAT bits
 const CTRL_CSYSPWRUPREQ: u32 = 1 << 30;
@@ -61,22 +61,18 @@ pub async fn swd_test_task(mut swd: SwdDriver) -> ! {
     println!("SWD test starting");
 
     loop {
-        // Step 1: line reset + 0xE79E selector, to put the target into SWD mode.
         swd.jtag_to_swd();
 
-        // Step 2: DPIDR read — baseline to confirm the target is responding
         match dp_read(&mut swd, DP_DPIDR) {
             Ok(v) => println!("DPIDR = 0x{:08X}", v),
             Err(raw) => println!("DPIDR ack=0b{:03b} ({})", raw, ack_name(raw)),
         }
 
-        // Step 3: Power up debug domain
         match dp_write(&mut swd, DP_CTRLSTAT, CTRL_CSYSPWRUPREQ | CTRL_CDBGPWRUPREQ) {
             Ok(()) => println!("CTRL/STAT power-up OK"),
             Err(raw) => println!("CTRL/STAT write ack=0b{:03b} ({})", raw, ack_name(raw)),
         }
 
-        // Step 4: Read back CTRL/STAT
         match dp_read(&mut swd, DP_CTRLSTAT) {
             Ok(v) => println!(
                 "CTRL/STAT = 0x{:08X}  SYS_ACK={} DBG_ACK={}",

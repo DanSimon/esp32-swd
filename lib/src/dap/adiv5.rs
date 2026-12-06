@@ -24,22 +24,20 @@ pub mod dp {
 
 /// The ADIv5 view of the target, owning the SWD driver underneath it.
 ///
-/// There is deliberately no AP or memory layer here. A CMSIS-DAP probe is a wire
-/// adapter: the host (probe-rs) issues every AP and memory access itself as raw
-/// `DAP_Transfer` packets, so the only ADIv5 the firmware performs on its own behalf
-/// is the poll task's DPIDR read. It never requests DP power-up: that would change
-/// the target's power behavior just because the probe is plugged in.
+/// It has no AP or memory layer: the host issues those as raw `DAP_Transfer` packets.
+/// It never requests DP power-up, which would change the target's power behavior just
+/// because the probe is plugged in.
 pub struct Adiv5 {
     pub swd: SwdDriver,
 }
 
 impl Adiv5 {
-    /// Wrap an SWD driver.
+    /// Wraps an SWD driver.
     pub fn new(swd: SwdDriver) -> Self {
         Self { swd }
     }
 
-    /// Write a DP register.
+    /// Writes DP register `addr` (a byte offset).
     pub fn dp_write(&mut self, addr: u8, val: u32) -> Result<(), Error> {
         let req = Request {
             apndp: false,
@@ -49,7 +47,7 @@ impl Adiv5 {
         swd_write_to_result(self.swd.write(req, val))
     }
 
-    /// Read a DP register.
+    /// Reads DP register `addr` (a byte offset).
     pub fn dp_read(&mut self, addr: u8) -> Result<u32, Error> {
         let req = Request {
             apndp: false,
@@ -60,7 +58,6 @@ impl Adiv5 {
     }
 }
 
-/// Map a raw SWD read result onto `Error`.
 fn swd_to_result(r: Result<(Ack, u32), u8>) -> Result<u32, Error> {
     match r {
         Ok((Ack::Ok, data)) => Ok(data),
@@ -70,7 +67,6 @@ fn swd_to_result(r: Result<(Ack, u32), u8>) -> Result<u32, Error> {
     }
 }
 
-/// Map a raw SWD write result onto `Error`.
 fn swd_write_to_result(r: Result<Ack, u8>) -> Result<(), Error> {
     match r {
         Ok(Ack::Ok) => Ok(()),

@@ -244,7 +244,7 @@ def test_bootloader(bus: FakeBus, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def monitored(bus: FakeBus) -> FakeProbe:
-    """A probe whose monitor takes a new reading on every DAP_Vendor4 request: 1, 2, 3 mA."""
+    """Add a probe whose monitor takes a new reading on every DAP_Vendor4 request: 1, 2, 3 mA."""
     fake = bus.add_probe()
     fake.monitor = 2
     fake.monitor_age_ms = 80

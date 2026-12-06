@@ -1,7 +1,6 @@
-//! Flashable firmware entry point: boots the ESP32-S3 under esp-rtos, then runs
-//! the CMSIS-DAP probe (`esp32_swd::run`) alongside the optional current monitor,
-//! whose readings it hands to the probe for `DAP_Vendor4`.
-//! A panic, or a hang that trips the library's watchdog, reboots into update mode.
+//! Flashable firmware entry point: boots the ESP32-S3 under esp-rtos, then runs the
+//! CMSIS-DAP probe (`esp32_swd::run`) alongside the optional current monitor, whose
+//! readings it hands to the probe for `DAP_Vendor4`.
 #![no_std]
 #![no_main]
 
@@ -19,7 +18,7 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
     esp32_swd::on_panic()
 }
 
-/// Init the SoC and run the probe and, if built in, the current monitor.
+/// Initializes the SoC and runs the probe and, if built in, the current monitor.
 #[esp_rtos::main]
 async fn main(_spawner: Spawner) -> ! {
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());

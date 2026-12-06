@@ -19,6 +19,10 @@ changing anything in the driver: several of its choices look arbitrary and aren'
   and that RC against cable capacitance can exceed a bit period: a 13 kΩ pull-up (nRF52840)
   makes it at 2 MHz; a 50–80 kΩ one (RP2040) needs microseconds and may not. Such a target
   needs a slower clock from its host or an external pull-up on SWDIO.
+- Every SPI2 signal is routed through the GPIO matrix, forced even on SPI2's own IO MUX
+  pads (GPIO 11–13, 35–37), which would otherwise bypass it silently. The burst framing
+  below was measured on the matrix path, so a pad on the direct IO MUX path would need
+  it measured again.
 
 ## Transfers
 

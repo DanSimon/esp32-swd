@@ -29,15 +29,13 @@ use embassy_time::{Duration, Timer};
 use esp_hal::peripherals;
 use esp_hal::usb_serial_jtag::UsbSerialJtag;
 
-/// Peripherals handed to `run()`. The `rmt` field exists only when the `neopixel`
-/// status LED is compiled in; `timg1` is the hang watchdog's, used only by probe
-/// builds.
+/// Peripherals `run()` owns. `rmt` drives the status LED; `timg1` is the hang watchdog's.
 ///
 /// `run` also takes, by number, the GPIOs `config.rs` assigns it: the `PORTS` table's
-/// pads, `PIN_NEOPIXEL`, `PIN_PORT_LEDS` (multiport) and `PIN_PORT_BUTTON` (lines
-/// mode). The build checks keep those off one another and off `PIN_I2C_SCL`/`SDA`
-/// (which the binary takes for the current monitor), but a binary that drives a GPIO
-/// of its own must stay off them.
+/// pads, `PIN_NEOPIXEL`, `PIN_PORT_LEDS` (multiport builds) and `PIN_PORT_BUTTON` (lines
+/// mode). The build checks keep those off one another and off `PIN_I2C_SCL`/`SDA` (the
+/// binary's, for the current monitor); a binary that drives a GPIO of its own must stay
+/// off them too.
 pub struct Peripherals {
     #[cfg(feature = "neopixel")]
     pub rmt: peripherals::RMT<'static>,
@@ -49,16 +47,14 @@ pub struct Peripherals {
     pub timg1: peripherals::TIMG1<'static>,
 }
 
-/// What the binary's `#[panic_handler]` calls: reboots into update mode, once,
-/// so a crashing probe can still be flashed over USB (see `bootloader::on_panic`).
+/// Reboots into update mode, once, so a crashing probe stays flashable over USB. The
+/// binary's `#[panic_handler]` calls it.
 pub fn on_panic() -> ! {
     bootloader::on_panic()
 }
 
-/// Run the probe forever: update mode if the last boot asked for it or hung, else the
-/// build's bring-up test or the CMSIS-DAP probe. The probe is the USB device task, the
-/// background target-poll task and the watchdog feeder, plus the optional status-LED
-/// and port-button tasks.
+/// Runs the probe forever: update mode if the last boot asked for it or hung, else the
+/// build's bring-up test or the CMSIS-DAP probe and its background tasks.
 pub async fn run(p: Peripherals) -> ! {
     if bootloader::check_and_clear() {
         bootloader::select_serial_jtag_phy();
@@ -97,8 +93,8 @@ pub async fn run(p: Peripherals) -> ! {
 
         static PROBE: StaticCell<Mutex<NoopRawMutex, Probe>> = StaticCell::new();
 
-        // Armed before USB init takes the PHY off USB-Serial-JTAG: from then on, a
-        // hang would otherwise leave no USB device to flash through.
+        // Armed before USB init takes the PHY off USB-Serial-JTAG: after that, a hang
+        // would leave no USB device to flash through.
         let wdt = bootloader::arm_watchdog(p.timg1);
         let swd = dap::swd::SwdDriver::new(p.spi2);
         let serial = usb::serial();

@@ -1,3 +1,4 @@
+# The probe library: SWD over SPI, DP access, CMSIS-DAP and USB.
 [package]
 name         = "esp32-swd"
 description  = "ESP32-S3 CMSIS-DAP v2 SWD debug probe firmware (core library)"
@@ -14,12 +15,9 @@ publish      = false
 default = ["neopixel", "poll"]
 # WS2812/Neopixel status LED. Disable for boards without one.
 neopixel = ["dep:esp-hal-smartled", "dep:smart-leds"]
-# Every port is polled from boot: the background poll task probes for a target
-# between host sessions so the status LED can show whether one is attached. Costs a
-# DPIDR read (after a JTAG-to-SWD switch until a target answers) every 100 ms while
-# idle; it never powers the target's debug domain up. Without it polling starts off,
-# so the probe touches the wire only when a host asks it to; a host can switch
-# polling per port either way (`DAP_Vendor5`).
+# Poll every port for a target from boot, for the status LED. Without it polling starts
+# off, so the probe touches the wire only when a host asks; hosts switch it per port
+# either way (`DAP_Vendor5`). See docs/building.md#feature-flags.
 poll = []
 # Several target boards, one row of pins each (`PORTS` in config.rs). Internal:
 # enabled by `multiport-lines` or `multiprobe`.
@@ -30,9 +28,8 @@ multiport-lines = ["multiport"]
 # One CMSIS-DAP v2 USB interface per port, each fixed to its own board, all usable at
 # once. Every port needs its own SWCLK, and its own nRESET or none.
 multiprobe = ["multiport"]
-# The binary runs the current monitor. The monitor itself lives in the
-# `current-monitor` crate; here this keeps the latest reading it publishes
-# (`monitor.rs`) for `DAP_Vendor4`, and sets the `DAP_Vendor3` feature bit.
+# The binary runs the current monitor (the `current-monitor` crate): keep its latest
+# reading for `DAP_Vendor4` (`monitor.rs`) and set the `DAP_Vendor3` feature bit.
 current-monitor = []
 test-pins = []
 test-swd = ["dep:esp-println"]

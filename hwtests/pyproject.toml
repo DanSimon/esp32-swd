@@ -1,6 +1,5 @@
-# The hardware tests, a uv project of their own because only they need pytest-hwi and
-# probectl, which come from the embedded-tools repository, not PyPI. Run them from this
-# directory: `uv run pytest` is a complete pytest-hwi run.
+# The esp32-swd hardware tests' uv project, separate since only they need pytest-hwi and
+# probectl (see README.md). `uv run pytest` from this directory is a complete run.
 [project]
 name = "esp32-swd-hwtests"
 # Never built or released, so not part of the firmware and swdprobe version; uv needs one.

@@ -1,9 +1,7 @@
-# The fast checks, on each commit: rustfmt for the firmware workspace (lib, bin and
-# current-monitor) and for each testbins/ crate (one hook each: a new crate adds its own),
-# and ruff and mypy for the Python (hwtests/, tools/), with the ruff and mypy pinned in
-# uv.lock. The hwtests type check uses hwtests/uv.lock and its dependencies. The slower
-# checks (clippy, rustdoc, the builds, cargo deny, the tests) run in CI and are listed in
-# CONTRIBUTING.md. Install with `uv run pre-commit install`.
+# The fast checks, run on each commit: rustfmt for the firmware and each testbins/ crate (a hook
+# each: a new crate adds its own), and ruff and mypy (as pinned in uv.lock) for tools/ and
+# hwtests/. The slower checks run in CI and are listed in CONTRIBUTING.md. Install with
+# `uv run pre-commit install`.
 repos:
   - repo: local
     hooks:

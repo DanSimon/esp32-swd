@@ -1,13 +1,11 @@
-//! Hardware bring-up test (`test-pins` feature): blinks port 0's SWDIO, SWCLK and
-//! nRESET (`config::PORTS[0]`) in sequence so the wiring can be checked with a scope
-//! or LED.
+//! Hardware bring-up test (`test-pins` feature): blinks port 0's SWDIO, SWCLK and nRESET
+//! in turn, so the wiring can be checked with a scope or LED.
 
 use embassy_time::{Duration, Timer};
 use esp_hal::gpio::{AnyPin, Level, Output, OutputConfig};
 
 use crate::config::PORTS;
 
-/// Blink `pin` five times.
 async fn blink(pin: &mut Output<'_>) {
     for _ in 0..5u8 {
         pin.set_high();
@@ -17,7 +15,7 @@ async fn blink(pin: &mut Output<'_>) {
     }
 }
 
-/// Take pad `n` as a push-pull output, starting low.
+/// Takes pad `n` as a push-pull output, starting low.
 fn output(n: u8) -> Output<'static> {
     // SAFETY: the pin checks (`pins.rs`) keep port 0's pads off every other pin the
     // firmware uses, and nothing else touches the wire in a `test-pins` build.
@@ -28,7 +26,7 @@ fn output(n: u8) -> Output<'static> {
     )
 }
 
-/// Blink SWDIO, then SWCLK, then nRESET (if port 0 has one), forever.
+/// Blinks SWDIO, then SWCLK, then nRESET (if port 0 has one), forever.
 pub async fn pin_blink_task() -> ! {
     let port = &PORTS[0];
     let mut swdio = output(port.swdio);

@@ -8,7 +8,7 @@ pub mod adiv5;
 pub mod commands;
 #[cfg(probe)]
 mod probe;
-pub mod swd; // SWD protocol types (Ack, Request) and the SPI-backed SwdDriver
+pub mod swd;
 
 #[cfg(probe)]
 pub use probe::*;

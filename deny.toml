@@ -28,7 +28,7 @@ ignore = [
 ]
 
 [licenses]
-# What the tree uses today. Copyleft licenses (GPL, LGPL, MPL, ...) are deliberately absent.
+# Permissive licenses only: copyleft ones (GPL, LGPL, MPL, ...) are deliberately absent.
 allow = [
     "Apache-2.0",
     "BSD-2-Clause",

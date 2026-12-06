@@ -1,8 +1,5 @@
-"""The test programs in `testbins/`: on each port whose chip one of them targets, the
-program is built, flashed and run, and its RTT log read back over the probe, which shows
-the program boots and runs. The boards are put back in the known state afterwards.
-Skips unless the run passes `--testbins`, since it needs cargo and adds a build and a
-second known-state flash to the run."""
+"""Runs each program in `testbins/` on the boards its chip targets and checks its RTT
+log. Skips unless the run passes `--testbins`."""
 
 from __future__ import annotations
 
@@ -48,7 +45,7 @@ class Program:
 
 
 def testbins() -> list[Program]:
-    """Every crate in `testbins/`, with the chip its cargo runner names."""
+    """Return every crate in `testbins/`, with the chip its cargo runner names."""
     found = []
     for config in sorted(TESTBINS.glob("*/.cargo/config.toml")):
         m = _RUNNER_CHIP.search(config.read_text())
@@ -79,9 +76,9 @@ def build(testbin: Program) -> Path:
 
 
 def rtt_log(bench: Bench, port: Port, elf: Path) -> list[str]:
-    """Attach probe-rs to `port`'s running board and collect its RTT log until it has
-    shown the boot line and the LED both on and off, or `LOG_TIMEOUT_S` passes. The
-    lines seen, in order."""
+    """Attach probe-rs to `port`'s running board and return its RTT log lines, in order.
+    Reads until the log shows the boot line and the LED both on and off, or
+    `LOG_TIMEOUT_S` passes."""
     lines: list[str] = []
     seen: queue.Queue[str | None] = queue.Queue()
     with bench.client.use_port(port.index) as selector:
@@ -126,7 +123,7 @@ def rtt_log(bench: Bench, port: Port, elf: Path) -> list[str]:
 
 
 def complete(lines: list[str]) -> bool:
-    """Whether an RTT log shows the boot line, then the LED both on and off."""
+    """Return whether an RTT log shows the boot line, then the LED both on and off."""
     boot = next((i for i, line in enumerate(lines) if line.endswith(" blinky")), None)
     if boot is None:
         return False

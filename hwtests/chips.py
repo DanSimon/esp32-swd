@@ -1,6 +1,6 @@
-"""What the suite has to know about particular chips before it can test a board at all:
-whether to erase its whole flash, the boot block it needs ahead of the suite's image,
-and where the image then starts."""
+"""Chip-specific facts the suite needs before it can test a board at all: whether to
+erase its whole flash, the boot block it needs ahead of the suite's image, and where the
+image then starts."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ RP2040_IMAGE_OFFSET = 0x400
 
 
 def _crc32_mpeg2(data: bytes) -> int:
-    """The CRC the RP2040 boot ROM checks a boot block's last word against:
+    """Return the CRC the RP2040 boot ROM checks a boot block's last word against:
     polynomial 0x04C11DB7, initial value all ones, no reflection, no final XOR."""
     crc = 0xFFFF_FFFF
     for byte in data:
@@ -51,28 +51,26 @@ def _crc32_mpeg2(data: bytes) -> int:
 
 
 def _rp2040_boot2() -> bytes:
-    """The 256-byte boot block: the code, zero-padded to 252 bytes, and its CRC."""
+    """Return the 256-byte boot block: the code, zero-padded to 252 bytes, and its CRC."""
     code = _RP2040_BOOT2_CODE.ljust(252, b"\x00")
     return code + _crc32_mpeg2(code).to_bytes(4, "little")
 
 
 def erase_all(chip: str) -> bool:
-    """Whether the known state erases all of `chip`'s flash first. Not the
-    RP2040's: probe-rs has no chip erase for it, so it erases the whole 128 MiB
-    XIP window sector by sector (5 minutes, measured), and nothing calls for
-    it: there's no debug lock to reopen, the boot block the image brings
-    replaces the old one so no old code runs, and probe-rs's reset (through the
-    Rescue DP) resets the whole chip, watchdog included."""
+    """Return whether the known state erases all of `chip`'s flash first. Not the
+    RP2040's: probe-rs has no chip erase for it and erases the whole 128 MiB XIP window
+    sector by sector, which takes minutes. Nothing needs it there: the RP2040 has no
+    debug lock, the image's boot block replaces the old one so no old code runs, and
+    probe-rs's reset (through the Rescue DP) resets the whole chip, watchdog included."""
     return not chip.startswith("RP2040")
 
 
 def image_offset(chip: str) -> int:
-    """How far past the start of `chip`'s flash the suite's image goes."""
+    """Return how far past the start of `chip`'s flash the suite's image goes."""
     return RP2040_IMAGE_OFFSET if chip.startswith("RP2040") else 0
 
 
 def boot_block(chip: str) -> bytes:
-    """What `chip` needs at the start of its flash to boot an image at
-    `image_offset`: empty for a chip that boots straight from a vector table
-    there."""
+    """Return what `chip` needs at the start of its flash to boot an image at
+    `image_offset`: empty for a chip that boots straight from a vector table there."""
     return _rp2040_boot2() if chip.startswith("RP2040") else b""

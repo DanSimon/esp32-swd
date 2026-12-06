@@ -28,7 +28,7 @@ BUSY = usb.core.USBError("Resource busy", errno=errno.EBUSY)
 
 
 def timeout_error() -> usb.core.USBTimeoutError:
-    """What pyusb raises when a transfer times out."""
+    """Return what pyusb raises when a transfer times out."""
     return usb.core.USBTimeoutError("Operation timed out", errno=errno.ETIMEDOUT)
 
 
@@ -113,7 +113,7 @@ class FakeProbe(FakeDevice):
         self.polled = (1 << port_count) - 1 if features & 1 else 0
 
     def __getitem__(self, index: int) -> SimpleNamespace:
-        """Configuration descriptor `index`, as pyusb reads it from the cached descriptors."""
+        """Return configuration descriptor `index`, as pyusb reads it from its cache."""
         if index != 0:
             raise IndexError(index)
         return SimpleNamespace(bNumInterfaces=self.interfaces)
@@ -139,7 +139,7 @@ class FakeProbe(FakeDevice):
         raise AssertionError("set_configuration() on a configured probe desyncs its toggles")
 
     def _interface(self, endpoint: int, base: int) -> int:
-        """The interface an endpoint belongs to, checked to be held by this host."""
+        """Return the interface an endpoint belongs to, asserting this host holds it."""
         interface = endpoint - base
         assert interface in self.held, f"endpoint {endpoint:#04x} without its interface's claim"
         return interface
@@ -223,14 +223,14 @@ class FakeBus:
         return probe
 
     def add_multiprobe(self, ports: int = 4, **kwargs: Any) -> FakeProbe:
-        """A probe on the multiprobe build, with one interface per port."""
+        """Add a probe on the multiprobe build, with one interface per port."""
         kwargs.setdefault("features", MULTIPROBE_FEATURES)
         return self.add_probe(port_count=ports, interfaces=ports, **kwargs)
 
 
 @pytest.fixture
 def bus(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[FakeBus]:
-    """A fake bus with no devices, and a private lock directory."""
+    """Yield a fake bus with no devices, and a private lock directory."""
     fake = FakeBus()
 
     def find(find_all: bool, idVendor: int, idProduct: int) -> Iterator[FakeDevice]:
