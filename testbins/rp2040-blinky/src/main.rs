@@ -1,5 +1,3 @@
-//! Blinks a Pico's LED by poking the RP2040's registers directly: no HAL and no clock
-//! setup, so the core runs on the ring oscillator the boot ROM leaves it on (a few MHz).
 #![no_std]
 #![no_main]
 
@@ -7,11 +5,9 @@ use core::panic::PanicInfo;
 use core::ptr::write_volatile;
 
 use cortex_m_rt::entry;
+use rtt_target::{rprintln, rtt_init_print};
 
-/// The LED's GPIO: 25 on a Pico. Clones vary.
 const LED: u32 = 25;
-/// `asm::delay` cycles per half period: about half a second on the ring oscillator, by
-/// timing the LED on a board (the oscillator's speed varies from chip to chip).
 const HALF_PERIOD_CYCLES: u32 = 750_000;
 
 /// RESETS: a block's bit set in RESET holds it in reset; RESET_DONE shows it's out.
@@ -30,8 +26,6 @@ const FUNCSEL_SIO: u32 = 5;
 const SIO_GPIO_OUT_XOR: usize = 0xD000_001C;
 const SIO_GPIO_OE_SET: usize = 0xD000_0024;
 
-/// The stage-2 boot block, which the boot ROM checks and runs before jumping here. The
-/// generic 03h one works with any QSPI flash, so it suits a clone with an unknown chip.
 #[unsafe(link_section = ".boot2")]
 #[used]
 pub static BOOT2_FIRMWARE: [u8; 256] = rp2040_boot2::BOOT_LOADER_GENERIC_03H;
@@ -39,21 +33,25 @@ pub static BOOT2_FIRMWARE: [u8; 256] = rp2040_boot2::BOOT_LOADER_GENERIC_03H;
 #[entry]
 fn main() -> ! {
     let bits = IO_BANK0_BIT | PADS_BANK0_BIT;
-    // SAFETY: fixed RP2040 register addresses, and nothing else runs.
     unsafe {
         write_volatile((RESETS + CLEAR_ALIAS) as *mut u32, bits);
         while core::ptr::read_volatile(RESET_DONE as *const u32) & bits != bits {}
         write_volatile((IO_BANK0 + 4 + 8 * LED as usize) as *mut u32, FUNCSEL_SIO);
         write_volatile(SIO_GPIO_OE_SET as *mut u32, 1 << LED);
     }
+    rtt_init_print!();
+    rprintln!("RP2040 blinky");
+    let mut on = false;
     loop {
-        // SAFETY: as above.
+        on = !on;
+        rprintln!("led {}", if on { "on" } else { "off" });
         unsafe { write_volatile(SIO_GPIO_OUT_XOR as *mut u32, 1 << LED) };
         cortex_m::asm::delay(HALF_PERIOD_CYCLES);
     }
 }
 
 #[panic_handler]
-fn panic(_: &PanicInfo) -> ! {
+fn panic(info: &PanicInfo) -> ! {
+    rprintln!("{}", info);
     loop {}
 }

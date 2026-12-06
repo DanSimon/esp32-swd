@@ -1,5 +1,3 @@
-//! Puts `memory.x` where the linker finds it, and relinks when it changes.
-
 use std::{env, fs, path::PathBuf};
 
 fn main() {

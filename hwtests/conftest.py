@@ -1,5 +1,5 @@
 """The rig fixtures the hardware tests take, each over the probe builds a test applies to,
-and the `--clock-sweep` option."""
+and the `--clock-sweep` and `--testbins` options."""
 
 import pytest
 from pytest_hwi import rig_fixture
@@ -24,4 +24,10 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--clock-sweep",
         action="store_true",
         help="run the SWD clock sweep (test_clock_sweep.py), which skips otherwise",
+    )
+    parser.addoption(
+        "--testbins",
+        action="store_true",
+        help="run the testbins/ programs and check their RTT logs (test_testbins.py), "
+        "which skips otherwise",
     )
