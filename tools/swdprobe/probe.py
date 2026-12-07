@@ -529,8 +529,8 @@ class Probe:
         return PortHeld(f"port {port} of probe {self.serial} is held by {by}", holder)
 
     def _move(self, interface: int, old: int, port: int) -> bool:
-        """Route `interface`, through itself, from `old` to `port`, returning False, with nothing
-        changed, if it was no longer on `old`. The caller holds the interface's lock and both
+        """Route `interface`, through itself, from `old` to `port`. Returns False, changing
+        nothing, if the probe reports it on another port than `old` once claimed. The caller holds the interface's lock and both
         ports'. Raises `PortHeld` if another interface is routed to `port` and `ProbeBusy` if
         another client holds the interface."""
         with claimed(self.serial, self.usb_path, (interface,)) as session:

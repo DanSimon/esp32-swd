@@ -37,14 +37,14 @@ share one version.
 - `DAP_Vendor3` bit 3 means more ports than interfaces (an interface can move), and bit 4
   more than one interface. Builds equivalent to `multiport-lines` and `multiprobe` set the
   bits those did; a build in between sets both.
-- On a build with one interface per port, `DAP_Vendor2` answers `0x01` for another port,
-  rather than `0xFF`.
+- **Breaking:** on a build with one interface per port, `DAP_Vendor2` answers `0x01` for
+  another port, rather than `0xFF`.
 - A multiport build's enable pins are driven, and its per-port LEDs lit, only for ports an
   interface is on.
-- `swdprobe info` shows the routes, and with several interfaces one line per interface
-  (selector, port, target); its JSON gains `interfaces` and `routes`, and its `ports` list
-  has one entry per interface, with its `interface` and `port`. Its `features` line names
-  bits 3 and 4 `port-switching` and `multi-interface`.
+- **Breaking:** `swdprobe info` shows the routes, and with several interfaces one line per
+  interface (selector, port, target); its JSON gains `interfaces` and `routes`, and its
+  `ports` list has one entry per interface, with its `interface` and `port`. Its `features`
+  line names bits 3 and 4 `port-switching` and `multi-interface`.
 - probe-rs sessions with no `--speed` run at probe-rs's default, 1 MHz, instead of 2 MHz.
 - A `DAP_Transfer` or `DAP_TransferBlock` request stops retrying WAITs 3 s after it
   starts, so a slow clock can't run it into the probe's watchdog. Below 1 MHz this can cut
@@ -58,9 +58,9 @@ share one version.
 
 ### Removed
 
-- The `multiport-lines` and `multiprobe` build features: build with `--features multiport`
-  and `ESP32_SWD_INTERFACES=1` for the first, or no `ESP32_SWD_INTERFACES` (one interface
-  per port, up to 4) for the second.
+- **Breaking:** the `multiport-lines` and `multiprobe` build features: build with
+  `--features multiport` and `ESP32_SWD_INTERFACES=1` for the first, or no
+  `ESP32_SWD_INTERFACES` (one interface per port, up to 4) for the second.
 
 ### Fixed
 
