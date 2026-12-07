@@ -51,10 +51,14 @@ def test_layout(probe: Bench) -> None:
         count, _ = p.port_info()
     assert status.status == 0x00, f"status {status.status:#04x}"
     assert status.layout == 2, f"layout {status.layout}"
-    lines = bool(status.features & dap.FEATURE_MULTIPORT_LINES)
-    multiprobe = bool(status.features & dap.FEATURE_MULTIPROBE)
-    assert lines == (probe.rig == "multiport-lines"), f"lines bit {lines} on {probe.rig}"
-    assert multiprobe == (probe.rig == "multiprobe"), f"multiprobe bit {multiprobe} on {probe.rig}"
+    switching = bool(status.features & dap.FEATURE_PORT_SWITCHING)
+    multi = bool(status.features & dap.FEATURE_MULTI_INTERFACE)
+    assert switching == (probe.rig in ("multiport-lines", "matrix")), (
+        f"port-switching bit {switching} on {probe.rig}"
+    )
+    assert multi == (probe.rig in ("multiprobe", "matrix")), (
+        f"multi-interface bit {multi} on {probe.rig}"
+    )
     port_leds = bool(status.features & dap.FEATURE_PORT_LEDS)
     neopixel = bool(status.features & dap.FEATURE_NEOPIXEL)
     want_leds = neopixel and probe.rig != "single-port"
@@ -95,15 +99,17 @@ def test_target_present(probe: Bench) -> None:
 
 
 @pytest.mark.ports
-def test_port_switch(lines_probe: Bench) -> None:
-    """In lines mode, a port switch never reports the old board's DPIDR for the new port.
+def test_port_switch(switching_probe: Bench) -> None:
+    """Moving an interface to another port never reports the old board's DPIDR for the new
+    port.
 
-    Needs two ports whose DPIDRs differ, to tell the boards apart."""
-    bench = lines_probe
+    Needs two ports the interface can reach whose DPIDRs differ, to tell the boards apart."""
+    bench = switching_probe
+    ports = bench.reachable()
     pairs = [
-        (a, next(b for b in bench.ports if b.dpidr != a.dpidr))
-        for a in bench.ports
-        if any(b.dpidr != a.dpidr for b in bench.ports)
+        (a, next(b for b in ports if b.dpidr != a.dpidr))
+        for a in ports
+        if any(b.dpidr != a.dpidr for b in ports)
     ]
     if not pairs:
         pytest.skip("every port's board has the same DPIDR")
@@ -129,14 +135,15 @@ def test_port_switch(lines_probe: Bench) -> None:
             assert now is not None and now.dpidr == new.dpidr, f"{what}: new board not present"
 
 
-def test_sessions_are_per_port(multiprobe_probe: Bench) -> None:
-    """On multiprobe, a host session and its target state belong to its own interface alone."""
-    bench = multiprobe_probe
-    for held in bench.ports:
+def test_sessions_are_per_port(multi_interface_probe: Bench) -> None:
+    """A host session and its target state belong to its own interface alone."""
+    bench = multi_interface_probe
+    ports = bench.routed()
+    for held in ports:
         with bench.dap(held.index) as p:
             p.connect()
             assert p.status().target == dap.TARGET_UNKNOWN, f"port {held.index}: known in session"
-            for other in bench.ports:
+            for other in ports:
                 if other.index == held.index:
                     continue
                 with bench.dap(other.index) as q:

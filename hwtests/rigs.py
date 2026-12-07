@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 import subprocess
 import warnings
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cache
@@ -25,7 +25,7 @@ from . import chips, dap
 PROJECT = "esp32-swd"
 #: The label (for `PROJECT`) of a probe these tests may flash, reboot and drive.
 PROBE_PROFILE = "dut"
-#: The RAM word a port's lines-mode and multiprobe tests overwrite (and restore); every
+#: The RAM word tests overwrite (and restore) on a port while its core is halted; every
 #: board needs RAM there.
 DEFAULT_RAM = 0x2000_0000
 #: The size of the suite's image (`known_state`), and the most any test reads from flash.
@@ -79,10 +79,14 @@ class Port:
 
 
 def build_name(status: Status) -> str:
-    """Return the rig name of the build `status` reports."""
-    if status.multiprobe:
+    """Return the rig name of the build `status` reports, from its two port-mode bits:
+    switching alone is `multiport-lines`, several interfaces alone `multiprobe`, both
+    `matrix`."""
+    if status.port_switching and status.multi_interface:
+        return "matrix"
+    if status.multi_interface:
         return "multiprobe"
-    if status.multiport_lines:
+    if status.port_switching:
         return "multiport-lines"
     return "single-port"
 
@@ -168,14 +172,12 @@ class Plan:
 
 
 class ProbeRig(BenchRig["Bench"]):
-    """The `dut` probe running one build, with the boards placed on it. `matches`
-    picks the build out of a probe's status by its port mode; `multiport` says
-    whether the build needs an inventory probe with several ports or one. See
-    hwtests/README.md#probes-and-rigs for how the rig picks and leases its probe."""
+    """The `dut` probe running one build, with the boards placed on it. The rig's name is
+    the build's (`build_name`); `multiport` says whether the build needs an inventory probe
+    with several ports or one. See hwtests/README.md#probes-and-rigs for how the rig picks
+    and leases its probe."""
 
-    def __init__(
-        self, name: str, matches: Callable[[Status], bool], multiport: bool, description: str
-    ) -> None:
+    def __init__(self, name: str, multiport: bool, description: str) -> None:
         super().__init__(
             name,
             project=PROJECT,
@@ -183,7 +185,6 @@ class ProbeRig(BenchRig["Bench"]):
             description=description,
             settle_s=2.0,
         )
-        self.matches = matches
         self.multiport = multiport
         #: The session's plan, from the first `available` or `resources`.
         self._plan: Plan | None = None
@@ -193,6 +194,10 @@ class ProbeRig(BenchRig["Bench"]):
         self._read: dict[str, int] = {}
         #: Which ports were polled when the session first used the probe, to put back.
         self._found_polling: list[bool] | None = None
+
+    def matches(self, status: Status) -> bool:
+        """Return whether `status` is this rig's build."""
+        return build_name(status) == self.name
 
     @property
     def label(self) -> str:
@@ -359,9 +364,10 @@ class ProbeRig(BenchRig["Bench"]):
                 f"probe {name} has {status.port_count} port(s) in this build, "
                 f"the inventory says {self.probe.ports}"
             )
-        if status.multiprobe and found.interfaces != status.port_count:
+        if found.interfaces != status.interfaces:
             raise RuntimeError(
-                f"probe {name} has {found.interfaces} USB interface(s) for {status.port_count} ports"
+                f"probe {name} has {found.interfaces} USB interface(s), its firmware "
+                f"reports {status.interfaces}"
             )
         self._boards()
         return True
@@ -377,7 +383,7 @@ class ProbeRig(BenchRig["Bench"]):
         if found is None:
             raise RuntimeError(f"probe {self.probe.name} ({self.probe.selector}) isn't on USB")
         self._poll_everywhere(found)
-        bench = Bench(self.name, found, [])
+        bench = Bench(self.name, found, [], _ask(self.probe).port_switching)
         boards = self._boards()
         where = [
             f"{self.probe.port_name(n)} ({board.name}, {board.chip})"
@@ -411,7 +417,7 @@ class ProbeRig(BenchRig["Bench"]):
                     )
                 known_state.check(bench, ports[n], where[n])
         finally:
-            bench.reset_selection()
+            bench.reset_routes()
 
     def _device_id_matches(self, client: Probe, port: int, board: probectl.Board) -> bool:
         """Return whether `port`'s device ID shows it has `board`: True if it does or
@@ -460,12 +466,12 @@ class ProbeRig(BenchRig["Bench"]):
         if found is None:
             raise RuntimeError(f"probe {self.probe.name} ({self.probe.selector}) isn't on USB")
         self._poll_everywhere(found)
-        return Bench(self.name, found, self.ports())
+        return Bench(self.name, found, self.ports(), _ask(self.probe).port_switching)
 
     def close(self, value: Bench) -> None:
-        """Leave port 0 selected and every port polled, so every test starts
-        from the same place."""
-        value.reset_selection()
+        """Leave interface n on port n, as the probe boots, and every port polled, so
+        every test starts from the same place."""
+        value.reset_routes()
         value.poll_everywhere()
 
 
@@ -477,39 +483,62 @@ def _boards_text(bench: probectl.Bench, probe: probectl.Probe) -> str:
 
 class Bench:
     """What a test gets: one probe's swdprobe client and the boards on its ports.
-    `dap(port)` and `probe_rs(..., port=)` reach a port the same way on every build:
-    they select it on a one-interface build and open its own interface on multiprobe."""
+    `dap(port)` and `probe_rs(..., port=)` reach a port the same way on every build: with
+    one interface they select it, and with several they hold it with `use_port`, which
+    takes the interface routed there or moves a free one to it."""
 
-    def __init__(self, rig: str, client: Probe, ports: list[Port]) -> None:
+    def __init__(self, rig: str, client: Probe, ports: list[Port], port_switching: bool) -> None:
         self.rig = rig
         self.client = client
         self.serial = client.serial
-        #: One CMSIS-DAP interface per port, each fixed to its board.
-        self.multiprobe = client.multiprobe
+        #: More than one CMSIS-DAP interface, each usable at once.
+        self.multi_interface = client.multi_interface
+        #: More ports than interfaces, so an interface moves between ports.
+        self.port_switching = port_switching
         self.ports = ports
 
     def __repr__(self) -> str:
         return f"Bench({self.rig!r}, serial={self.serial!r}, ports={len(self.ports)})"
 
-    def selector(self, port: int = 0) -> str:
-        """Return the probe-rs selector reaching `port`, for `--probe` and
-        `$PROBE_RS_PROBE`: `VID:PID-PORT:SERIAL` on a multiprobe build, else
-        `VID:PID:SERIAL`, which reaches the selected port."""
-        return self.client.port_selector(port)
+    def routes(self) -> tuple[int, ...]:
+        """Return each interface's port (`routes()[n]` is interface n's), asking through a
+        free interface: call it before every interface has a session open."""
+        return self.client.routes()
+
+    def routed(self) -> list[Port]:
+        """Return the ports an interface is routed to, in port order."""
+        routes = self.routes()
+        return [pt for pt in self.ports if pt.index in routes]
+
+    def reachable(self, interface: int = 0) -> list[Port]:
+        """Return the ports `interface` can be moved to: every port but those the other
+        interfaces are routed to. Asks the probe only on a build with several
+        interfaces."""
+        if not self.multi_interface:
+            return list(self.ports)
+        held = [port for n, port in enumerate(self.routes()) if n != interface]
+        return [pt for pt in self.ports if pt.index not in held]
 
     @contextmanager
     def dap(self, port: int | None = None, timeout_ms: int = dap.TIMEOUT_MS) -> Iterator[dap.Dap]:
-        """Open a raw CMSIS-DAP session on `port` (`with bench.dap(n) as p:`): the
-        port's own interface on a multiprobe build (port 0's for None), else the probe's
-        one interface with `port` selected first (None leaves the selection alone)."""
-        if self.multiprobe:
-            with dap.Dap(self.serial, timeout_ms, iface=port or 0) as p:
+        """Open a raw CMSIS-DAP session reaching `port` (`with bench.dap(n) as p:`): with one
+        interface, that interface with `port` selected first; with several, the interface
+        `use_port` holds on `port` for the block. None opens interface 0 on whichever port
+        it's on."""
+        if port is None or not self.multi_interface:
+            with dap.Dap(self.serial, timeout_ms) as p:
+                if port is not None and p.port_info()[1] != port:
+                    p.select_port(port)
                 yield p
             return
-        with dap.Dap(self.serial, timeout_ms) as p:
-            if port is not None and p.port_info()[1] != port:
-                p.select_port(port)
-            yield p
+        with self.client.use_port(port) as selector:
+            interface = next(
+                n
+                for n in range(self.client.interfaces)
+                if self.client.interface_selector(n) == selector
+            )
+            with dap.Dap(self.serial, timeout_ms, iface=interface) as p:
+                yield p
 
     def current(self, samples: int = 20, interval: float = 0.0) -> CurrentStats:
         """Return `samples` distinct current-monitor readings and their summaries.
@@ -518,19 +547,26 @@ class Bench:
         chip isn't answering."""
         return self.client.sample_current(samples=samples, interval=interval)
 
-    def select(self, port: int) -> None:
-        """Select `port` through swdprobe, outside any raw session. Only a
-        one-interface build has ports to select."""
-        self.client.select_port(port)
-
-    def reset_selection(self) -> None:
-        """Select port 0 again, on a build that selects ports."""
-        if self.multiprobe:
+    def reset_routes(self) -> None:
+        """Route interface n to port n again, as the probe boots, on a build that can
+        switch ports. An interface on another's port moves to a free port first."""
+        if not self.port_switching:
             return
         try:
-            self.client.select_port(0)
+            routes = list(self.routes())
+            count = self.client.ports().count
+            for interface in range(len(routes)):
+                if routes[interface] == interface:
+                    continue
+                if interface in routes:
+                    holder = routes.index(interface)
+                    spare = next(n for n in range(count) if n not in routes)
+                    self.client.select_port(spare, holder)
+                    routes[holder] = spare
+                self.client.select_port(interface, interface)
+                routes[interface] = interface
         except SwdProbeError:
-            pass  # a test that rebooted the probe leaves it on port 0 anyway
+            pass  # a test that rebooted the probe leaves the boot routes anyway
 
     def poll_everywhere(self) -> None:
         """Turn polling on for every port, as the rig leaves it between tests."""
@@ -542,9 +578,9 @@ class Bench:
     def probe_rs(
         self, command: str, *args: str, port: int = 0, timeout: float = 30
     ) -> subprocess.CompletedProcess[str]:
-        """Run `probe-rs <command> --probe <port's selector> <args>` on `port`
-        (selected first on a one-interface build), so it never picks another probe or
-        port. Return the CompletedProcess, output as text."""
+        """Run `probe-rs <command> --probe <port's selector> <args>` on `port`, held with
+        `use_port` for the run, so it never picks another probe or port. Return the
+        CompletedProcess, output as text."""
         with self.client.use_port(port) as selector:
             return subprocess.run(
                 ["probe-rs", command, "--probe", selector, *args],
@@ -576,24 +612,25 @@ def last_line(out: subprocess.CompletedProcess[str]) -> str:
     return lines[-1] if lines else f"exit {out.returncode}"
 
 
-#: The probe running the single-port build (no port-mode bit), and its board.
-single_port = ProbeRig(
-    "single-port",
-    lambda s: not s.multiport_lines and not s.multiprobe,
-    False,
-    "esp32-swd single-port build and its board",
-)
-#: The probe running the multiport-lines build (lines bit set), and its boards.
+#: The probe running the single-port build (neither port-mode bit), and its board.
+single_port = ProbeRig("single-port", False, "esp32-swd single-port build and its board")
+#: The probe running a one-interface multiport build (port switching only), and its boards.
 multiport_lines = ProbeRig(
     "multiport-lines",
-    lambda s: s.multiport_lines,
     True,
-    "esp32-swd multiport-lines build and its boards",
+    "esp32-swd multiport build with one CMSIS-DAP interface, and its boards",
 )
-#: The probe running the multiprobe build (one interface per port), and its boards.
+#: The probe running a multiport build with one interface per port, and its boards.
 multiprobe = ProbeRig(
     "multiprobe",
-    lambda s: s.multiprobe,
     True,
-    "esp32-swd multiprobe build (one CMSIS-DAP interface per port) and its boards",
+    "esp32-swd multiport build with one CMSIS-DAP interface per port, and its boards",
+)
+#: The probe running a multiport build with more than one interface and more ports than
+#: interfaces, and its boards.
+matrix = ProbeRig(
+    "matrix",
+    True,
+    "esp32-swd multiport build with several CMSIS-DAP interfaces routed among more ports, "
+    "and its boards",
 )

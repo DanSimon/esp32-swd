@@ -45,8 +45,8 @@ class Walk:
         self.serial = client.serial
         status = client.status()
         self.count = status.port_count
-        self.lines = status.multiport_lines
-        self.multiprobe = status.multiprobe
+        #: Each interface's port; a port no interface is on has its LED off.
+        self.routes = status.routes
         self.strip = status.port_leds
         self.chosen = chosen
         self.full = (1 << self.count) - 1
@@ -57,9 +57,9 @@ class Walk:
         self.session: dap.Dap | None = None
 
     def open(self, port: int) -> dap.Dap:
-        """Return a raw session reaching `port`'s status: its own interface on
-        multiprobe, else the one interface (the selected port, in lines mode)."""
-        return dap.Dap(self.serial, iface=port if self.multiprobe else 0)
+        """Return a raw session on the interface routed to `port`, which reaches its
+        status."""
+        return dap.Dap(self.serial, iface=self.routes.index(port))
 
     def report(self) -> tuple[int, dap.Status]:
         """Return the polled mask and the chosen port's status, through the open
@@ -71,7 +71,7 @@ class Walk:
 
     def color(self, port: int, polled: int, blinking: bool) -> str:
         """Return what `port`'s LED should show."""
-        if self.lines and port != self.chosen:
+        if port not in self.routes:
             return "off"
         if polled >> port & 1:
             return "green" if self.found.get(port) is not None else "red"
@@ -141,8 +141,7 @@ class Walk:
         DPIDR, read over its own session rather than from the poll."""
         self.client.set_polling(True)
         time.sleep(SETTLE_S)
-        ports = [self.chosen] if self.lines else range(self.count)
-        for n in ports:
+        for n in sorted(self.routes):
             with self.open(n) as p:
                 status = p.status()
             self.found[n] = status.dpidr if status.target == dap.TARGET_PRESENT else None
@@ -253,17 +252,17 @@ def pick(serial: str | None) -> Probe:
 
 
 def chosen_port(client: Probe) -> int:
-    """Return the port to walk through: the selected one in lines mode, where only
-    its LED is ever lit; else the first whose target reads present."""
+    """Return the port to walk through: the one interface's, on a build with one; else
+    the first port an interface is routed to whose target reads present."""
     status = client.status()
-    if status.multiport_lines or status.port_count == 1:
+    if status.interfaces == 1:
         return status.selected_port
     client.set_polling(True)
     time.sleep(SETTLE_S)
-    for n in range(status.port_count):
-        if client.status(n if status.multiprobe else None).target is TargetState.PRESENT:
+    for n in sorted(status.routes):
+        if client.status(n).target is TargetState.PRESENT:
             return n
-    raise SystemExit("no port reads a target with polling on: put a board on one")
+    raise SystemExit("no routed port reads a target with polling on: put a board on one")
 
 
 def main(argv: list[str] | None = None) -> int:

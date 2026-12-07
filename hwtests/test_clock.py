@@ -126,12 +126,15 @@ def test_disconnect_resets_clock(probe: Bench) -> None:
 
 
 @pytest.mark.concurrency
-def test_sessions_keep_own_clock(multiprobe_probe: Bench) -> None:
-    """On multiprobe, one port's slow clock stays slow through traffic on fast ports, and the
-    fast ports stay fast."""
-    bench = multiprobe_probe
-    slow_port, *others = bench.ports
-    sessions = {port.index: dap.Dap(bench.serial, iface=port.index) for port in bench.ports}
+def test_sessions_keep_own_clock(multi_interface_probe: Bench) -> None:
+    """One interface's slow clock stays slow through traffic on other interfaces' fast ports,
+    and the fast ports stay fast."""
+    bench = multi_interface_probe
+    routes = bench.routes()
+    slow_port, *others = bench.routed()
+    sessions = {
+        port: dap.Dap(bench.serial, iface=interface) for interface, port in enumerate(routes)
+    }
     for p in sessions.values():
         p.__enter__()
     try:

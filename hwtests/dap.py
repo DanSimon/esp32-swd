@@ -15,8 +15,8 @@ from typing import Any
 VID = 0x1209
 PID = 0x0001
 MANUFACTURER = "esp32-swd"
-# Interface n's bulk endpoints are EP_OUT + n and EP_IN + n. Only a multiprobe
-# build has interfaces past 0, one per port.
+# Interface n's bulk endpoints are EP_OUT + n and EP_IN + n. Only a build with several
+# interfaces has interfaces past 0.
 EP_OUT = 0x01
 EP_IN = 0x81
 # Bulk max packet size: requests and responses are split into frames this long.
@@ -50,7 +50,9 @@ DAP_VENDOR2 = 0x82  # port select
 DAP_VENDOR3 = 0x83  # probe status
 DAP_VENDOR4 = 0x84  # current monitor reading
 DAP_VENDOR5 = 0x85  # polling switch
+# DAP_Vendor2 statuses: routed, held by another interface, past the last port.
 PORT_OK = 0x00
+PORT_HELD = 0x01
 PORT_INVALID = 0xFF
 # A command's status byte.
 DAP_OK = 0x00
@@ -69,8 +71,8 @@ INFO_FIRMWARE_VERSION = 0x09
 FEATURE_POLL = 1 << 0
 FEATURE_CURRENT_MONITOR = 1 << 1
 FEATURE_NEOPIXEL = 1 << 2
-FEATURE_MULTIPORT_LINES = 1 << 3
-FEATURE_MULTIPROBE = 1 << 4
+FEATURE_PORT_SWITCHING = 1 << 3
+FEATURE_MULTI_INTERFACE = 1 << 4
 FEATURE_PORT_LEDS = 1 << 5
 TARGET_UNKNOWN = 0
 TARGET_ABSENT = 1
@@ -175,6 +177,16 @@ class Status:
     features: int
     target: int
     dpidr: int
+
+
+@dataclass
+class Routes:
+    """The routes in a DAP_Vendor1 response: the interface count, the asking interface,
+    and each interface's port (`ports[n]` is interface n's)."""
+
+    interfaces: int
+    interface: int
+    ports: tuple[int, ...]
 
 
 @dataclass
@@ -306,18 +318,28 @@ class Dap:
         )
 
     def port_info(self) -> tuple[int, int]:
-        """Return (port count, selected port)."""
+        """Return (port count, this interface's port)."""
         resp = self.command(bytes([DAP_VENDOR1]))
         if resp[1] != PORT_OK:
             raise DapError(f"DAP_Vendor1 failed: {resp.hex()}")
         return resp[2], resp[3]
 
+    def routes(self) -> Routes:
+        """Return the routes DAP_Vendor1 reports after the port fields. Raise DapError if
+        the response lacks them."""
+        resp = self.command(bytes([DAP_VENDOR1]))
+        if resp[1] != PORT_OK or len(resp) < 6 or len(resp) < 6 + resp[4]:
+            raise DapError(f"DAP_Vendor1 without routes: {resp.hex()}")
+        return Routes(resp[4], resp[5], tuple(resp[6 : 6 + resp[4]]))
+
     def port_select(self, port: int) -> int:
-        """Select `port` and return the status byte (`PORT_OK`/`PORT_INVALID`)."""
+        """Route this interface to `port` and return the status byte (`PORT_OK`,
+        `PORT_HELD` or `PORT_INVALID`)."""
         return self.command(bytes([DAP_VENDOR2, port]))[1]
 
     def select_port(self, port: int) -> None:
-        """Select `port`, raising if the probe refuses it, and let its wire settle."""
+        """Route this interface to `port`, raising if the probe refuses it, and let the
+        port's wire settle."""
         status = self.port_select(port)
         if status != PORT_OK:
             raise DapError(f"port {port} refused: {status:#04x}")
@@ -550,7 +572,7 @@ class Dap:
 
     def port_reset(self) -> None:
         """Reset the probe's USB port, which puts both sides' data toggles back in
-        step. On a multiprobe build it ends every interface's session."""
+        step. On a build with several interfaces it ends every interface's session."""
         self.dev.reset()
 
     def recover(self) -> int:

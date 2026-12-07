@@ -50,12 +50,20 @@ def test_reset_released(probe: Bench, end: str) -> None:
             assert released(p.pins()), f"{what}: nRESET still asserted after {end}"
 
 
-def test_reset_released_port_switch(lines_probe: Bench) -> None:
-    """In lines mode, selecting another port and back releases an asserted nRESET."""
-    for port in nreset_ports(lines_probe):
-        other = next(q for q in lines_probe.ports if q.index != port.index)
+def test_reset_released_port_switch(switching_probe: Bench) -> None:
+    """Moving an interface to another port and back releases an asserted nRESET."""
+    bench = switching_probe
+    ports = nreset_ports(bench)
+    # After nreset_ports, which can move interfaces.
+    reachable = bench.reachable()
+    checked = [port for port in ports if port in reachable]
+    if not checked:
+        pytest.skip("no port with nRESET is reachable from interface 0")
+    for port in checked:
+        other = next(q for q in reachable if q.index != port.index)
         what = f"port {port.index} via port {other.index}"
-        with lines_probe.dap(port.index) as p:
+        with bench.dap() as p:
+            p.select_port(port.index)
             p.connect()
             assert not released(p.nreset(0)), f"{what}: asserted nRESET reads high"
             p.select_port(other.index)
