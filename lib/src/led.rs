@@ -30,7 +30,7 @@ pub enum ProbeState {
     /// white blink while transferring.
     Connected,
     /// Nothing is known about the port: polling is off and no host session is open, or
-    /// it isn't the selected port (lines mode) → off.
+    /// no interface is routed to it → off.
     Off,
 }
 
@@ -56,22 +56,20 @@ struct Slots {
 }
 
 impl Slots {
-    /// Starts every port `Idle`, or `Off` in a probe build whose polling starts off. In
-    /// lines mode only port 0, the selected one, starts that way; the rest are `Off`.
+    /// Starts every routed port (interface *i*'s port *i*) `Idle`, or `Off` in a probe
+    /// build whose polling starts off; the rest are `Off`.
     const fn new() -> Self {
         let first = if cfg!(all(probe, not(feature = "poll"))) {
             ProbeState::Off
         } else {
             ProbeState::Idle
         };
-        #[cfg(not(feature = "multiport-lines"))]
-        let state = [first; SLOTS];
-        #[cfg(feature = "multiport-lines")]
-        let state = {
-            let mut s = [ProbeState::Off; SLOTS];
-            s[0] = first;
-            s
-        };
+        let mut state = [ProbeState::Off; SLOTS];
+        let mut i = 0;
+        while i < crate::config::INTERFACES {
+            state[i] = first;
+            i += 1;
+        }
         Self {
             state,
             latch: [0; SLOTS],

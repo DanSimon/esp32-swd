@@ -19,15 +19,10 @@ neopixel = ["dep:esp-hal-smartled", "dep:smart-leds"]
 # off, so the probe touches the wire only when a host asks; hosts switch it per port
 # either way (`DAP_Vendor5`). See docs/building.md#feature-flags.
 poll = []
-# Several target boards, one row of pins each (`PORTS` in config.rs). Internal:
-# enabled by `multiport-lines` or `multiprobe`.
+# Several target boards, one row of pins each (`PORTS` in config.rs), reached through
+# `ESP32_SWD_INTERFACES` CMSIS-DAP v2 USB interfaces, each routed to one port. See
+# docs/multiport.md.
 multiport = []
-# Lines mode: each board on its own SWDIO pads, one selected at a time by the port
-# vendor commands or a button that cycles ports.
-multiport-lines = ["multiport"]
-# One CMSIS-DAP v2 USB interface per port, each fixed to its own board, all usable at
-# once. Every port needs its own SWCLK, and its own nRESET or none.
-multiprobe = ["multiport"]
 # The binary runs the current monitor (the `current-monitor` crate): keep its latest
 # reading for `DAP_Vendor4` (`monitor.rs`) and set the `DAP_Vendor3` feature bit.
 current-monitor = []

@@ -21,9 +21,9 @@ pub mod id {
     pub const DAP_SWD_SEQUENCE: u8 = 0x1D;
     /// Vendor-specific: reboot the probe into firmware-update mode.
     pub const DAP_VENDOR0: u8 = 0x80;
-    /// Vendor-specific: report the number of target ports and the selected one.
+    /// Vendor-specific: report the target ports and every interface's route.
     pub const DAP_VENDOR1: u8 = 0x81;
-    /// Vendor-specific: select the target port.
+    /// Vendor-specific: route the asking interface to a target port.
     pub const DAP_VENDOR2: u8 = 0x82;
     /// Vendor-specific: report the probe's features and target state.
     pub const DAP_VENDOR3: u8 = 0x83;
@@ -121,6 +121,8 @@ fn request_len(buf: &[u8]) -> Option<usize> {
 /// What one command runs against: its interface's session, the shared wire (already
 /// routed to the session's port), and the probe's serial.
 pub struct Ctx<'a> {
+    /// The USB interface the request came in on, the index of `session`.
+    pub interface: usize,
     pub session: &'a mut super::PortSession,
     pub wire: &'a mut super::Wire,
     pub serial: &'static str,
@@ -695,22 +697,41 @@ fn cmd_enter_bootloader(response: &mut DapResponse) -> bool {
     true
 }
 
-/// Answers the port count and the port on the wire (docs/vendor-commands.md).
+/// Answers the port count, the asking interface's port, the interface count, the asking
+/// interface and every interface's port (docs/vendor-commands.md).
 fn cmd_port_info(response: &mut DapResponse, ctx: &mut Ctx<'_>) {
+    let routes = ctx.wire.ports.routes();
     response.push(DAP_OK).ok();
     response.push(crate::config::PORT_COUNT as u8).ok();
-    response.push(ctx.wire.port() as u8).ok();
+    response.push(routes[ctx.interface] as u8).ok();
+    response.push(crate::config::INTERFACES as u8).ok();
+    response.push(ctx.interface as u8).ok();
+    for &port in routes {
+        response.push(port as u8).ok();
+    }
 }
 
-/// Selects a port in lines mode; elsewhere accepts only the interface's own port
-/// (docs/vendor-commands.md).
+/// `DAP_Vendor2` status: another interface is routed to the port.
+#[cfg(feature = "multiport")]
+const PORT_HELD: u8 = 0x01;
+
+/// Routes the asking interface to a port, refusing one past the last or one another
+/// interface holds (docs/vendor-commands.md).
 fn cmd_port_select(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     let port = packet[1] as usize;
-    #[cfg(feature = "multiport-lines")]
-    let ok = crate::port::select(ctx.wire, ctx.session, port);
-    #[cfg(not(feature = "multiport-lines"))]
-    let ok = port == ctx.wire.port();
-    response.push(if ok { DAP_OK } else { DAP_ERROR }).ok();
+    #[cfg(feature = "multiport")]
+    let status = match crate::port::select(ctx.wire, ctx.session, ctx.interface, port) {
+        Ok(()) => DAP_OK,
+        Err(crate::port::Refused::Held) => PORT_HELD,
+        Err(crate::port::Refused::OutOfRange) => DAP_ERROR,
+    };
+    #[cfg(not(feature = "multiport"))]
+    let status = if port == ctx.wire.ports.route(ctx.interface) {
+        DAP_OK
+    } else {
+        DAP_ERROR
+    };
+    response.push(status).ok();
 }
 
 /// `DAP_Vendor3` response layout. New fields get appended, so this changes only for
@@ -721,8 +742,8 @@ const STATUS_LAYOUT: u8 = 2;
 const FEATURES: u8 = (cfg!(feature = "poll") as u8)
     | (cfg!(feature = "current-monitor") as u8) << 1
     | (cfg!(feature = "neopixel") as u8) << 2
-    | (cfg!(feature = "multiport-lines") as u8) << 3
-    | (cfg!(feature = "multiprobe") as u8) << 4
+    | (crate::config::PORT_SWITCHING as u8) << 3
+    | (crate::config::MULTI_INTERFACE as u8) << 4
     | (crate::led::HAS_STRIP as u8) << 5;
 
 /// `DAP_Vendor3` target states.

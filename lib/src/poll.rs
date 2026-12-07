@@ -7,7 +7,8 @@ use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::mutex::Mutex;
 use embassy_time::{Duration, Timer};
 
-use crate::dap::{PortSession, Probe, SESSIONS, Target, adiv5};
+use crate::config::INTERFACES;
+use crate::dap::{PortSession, Probe, Target, adiv5};
 use crate::led::{ProbeState, set_state};
 
 /// TARGETSEL values the poll tries, in order, when no DP answers a line reset, since a
@@ -20,7 +21,7 @@ const MULTIDROP_TARGETS: [u32; 1] = [0x0100_2927];
 pub async fn poll_task(probe: &'static Mutex<NoopRawMutex, Probe>) {
     loop {
         Timer::after(Duration::from_millis(100)).await;
-        for i in 0..SESSIONS {
+        for i in 0..INTERFACES {
             poll_session(&mut *probe.lock().await, i);
         }
         let probe = probe.lock().await;

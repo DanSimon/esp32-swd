@@ -500,16 +500,18 @@ impl SwdDriver {
     }
 
     /// Connects a driver on no pads (as `new` leaves it) to every line of `port`, except
-    /// nRESET in `multiprobe` (`Ports` owns it and lends it with `swap_nreset`) and in a
-    /// `test-swd` build (left high-Z from reset).
+    /// nRESET with more than one interface (`Ports` owns it and lends it with
+    /// `swap_nreset`) and in a `test-swd` build (left high-Z from reset).
     pub fn connect_port(&mut self, port: &crate::config::Port) {
         connect_swclk(port.swclk);
         connect_swdio(port.swdio, port.swdio_sense);
-        #[cfg(all(probe, not(feature = "multiprobe")))]
-        self.connect_nreset(port);
+        #[cfg(probe)]
+        if !crate::config::MULTI_INTERFACE {
+            self.connect_nreset(port);
+        }
     }
 
-    #[cfg(all(probe, feature = "multiprobe"))]
+    #[cfg(all(probe, feature = "multiport"))]
     /// Gives the driver `nreset` as the routed port's reset line, returning the one it
     /// had. The pads stay as they are, so a held reset stays held.
     pub fn swap_nreset(&mut self, nreset: Option<Flex<'static>>) -> Option<Flex<'static>> {
@@ -600,8 +602,8 @@ impl SwdDriver {
 }
 
 /// Which line groups change between two port rows. SWDIO and its sense pad move
-/// together, since either may be the other's pad. nRESET never moves in `multiprobe`,
-/// where each port keeps its own (see `swap_nreset`).
+/// together, since either may be the other's pad. nRESET never moves with more than one
+/// interface, where each port keeps its own (see `swap_nreset`).
 #[cfg(all(probe, feature = "multiport"))]
 struct Moves {
     clock: bool,
@@ -615,7 +617,7 @@ impl Moves {
         Self {
             clock: from.swclk != to.swclk,
             data: from.swdio != to.swdio || from.swdio_sense != to.swdio_sense,
-            reset: !cfg!(feature = "multiprobe") && from.nreset != to.nreset,
+            reset: !crate::config::MULTI_INTERFACE && from.nreset != to.nreset,
         }
     }
 }
@@ -638,8 +640,8 @@ fn release(n: u8) {
 #[cfg(probe)]
 pub fn nreset_pad(n: u8) -> Flex<'static> {
     // SAFETY: only a `PORTS` row's nRESET pad is passed, and the table's compile checks
-    // give it to that row's role alone (one port only in `multiprobe`, which keeps one
-    // `Flex` per port), so nothing else holds it.
+    // give it to that row's role alone (one port only with more than one interface, where
+    // `Ports` keeps one `Flex` per port), so nothing else holds it.
     let mut pad = Flex::new(unsafe { AnyPin::steal(n) });
     pad.apply_output_config(&OutputConfig::default().with_drive_mode(DriveMode::OpenDrain));
     pad.set_high();

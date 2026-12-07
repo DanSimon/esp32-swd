@@ -32,8 +32,8 @@ use esp_hal::usb_serial_jtag::UsbSerialJtag;
 /// Peripherals `run()` owns. `rmt` drives the status LED; `timg1` is the hang watchdog's.
 ///
 /// `run` also takes, by number, the GPIOs `config.rs` assigns it: the `PORTS` table's
-/// pads, `PIN_NEOPIXEL`, `PIN_PORT_LEDS` (multiport builds) and `PIN_PORT_BUTTON` (lines
-/// mode). The build checks keep those off one another and off `PIN_I2C_SCL`/`SDA` (the
+/// pads, `PIN_NEOPIXEL`, `PIN_PORT_LEDS` (multiport builds) and `PIN_PORT_BUTTON`
+/// (`HAS_PORT_BUTTON`). The build checks keep those off one another and off `PIN_I2C_SCL`/`SDA` (the
 /// binary's, for the current monitor); a binary that drives a GPIO of its own must stay
 /// off them too.
 pub struct Peripherals {
@@ -102,7 +102,7 @@ pub async fn run(p: Peripherals) -> ! {
 
         // Every task runs forever; each join yields the `!` of the one that says so.
         let usb = usb::usb_task(p.usb0, p.gpio20, p.gpio19, serial, probe);
-        #[cfg(feature = "multiport-lines")]
+        #[cfg(feature = "multiport")]
         let usb = async { join(usb, port::port_button_task(probe)).await.0 };
         let usb = async { join(usb, poll::poll_task(probe)).await.0 };
         let usb = async { join(usb, bootloader::feed_watchdog(wdt)).await.0 };
