@@ -88,7 +88,9 @@ impl Ports {
         }
         swd.connect_port(&PORTS[0]);
         #[cfg(feature = "multiport")]
-        swd.swap_nreset(ports.nresets[0].take());
+        if MULTI_INTERFACE {
+            swd.swap_nreset(ports.nresets[0].take());
+        }
         ports
     }
 
