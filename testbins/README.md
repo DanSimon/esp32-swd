@@ -20,9 +20,9 @@ PROBE_RS_PROBE=1209:0001:<serial> cargo run --release
 
 `cargo run` builds the program, flashes it and runs it through `probe-rs run`, which
 shows the program's RTT log: a line at boot, one each time the LED changes and the message
-of any panic. Ctrl-C detaches and leaves the program running. On a `multiprobe` build,
-name the port in the selector (`1209:0001-<port>:<serial>`); `uv run swdprobe info` lists
-them. rustup installs the target the first time.
+of any panic. Ctrl-C detaches and leaves the program running. On a build with several
+interfaces, name the interface on the board's port in the selector
+(`1209:0001-<interface>:<serial>`); `uv run swdprobe info` lists them, with each one's port. rustup installs the target the first time.
 
 ## What the nRF programs do first
 

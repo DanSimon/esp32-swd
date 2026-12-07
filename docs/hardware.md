@@ -50,7 +50,8 @@ number too.
 - a pin the ESP32-S3 doesn't have, or one on USB or the flash;
 - the same pin in two uses (the LED and a port's SWCLK, say);
 - a single-port table with more than one row;
-- a multiport table that breaks its mode's rules (see [multiport.md](multiport.md)).
+- a multiport table that breaks the rules for its interface count, or an interface count
+  past what the table and USB allow (see [multiport.md](multiport.md#the-port-table)).
 
 The checks stand in for typed pin ownership, since the firmware takes pads by number. A
 build that enables a current-monitor chip with the default multiport table fails here: the

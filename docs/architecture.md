@@ -47,13 +47,13 @@ Target (SWD)
 2. `dap/commands.rs` checks the request against its own length (`request_len`) before
    any handler runs, then runs the handler against a `Ctx`: its session, the wire and the
    probe's serial.
-3. `Probe::bind` routes the wire to the session's port (on `multiprobe`) and applies that
-   session's SWD configuration before each command or poll.
+3. `Probe::bind` routes the wire to the session's port (with several interfaces) and
+   applies that session's SWD configuration before each command or poll.
 4. `dap/swd.rs` clocks each SWD transfer through SPI2 as two bursts; see
    [swd-driver.md](swd-driver.md).
 
 The probe holds one `Wire` (the SWD driver and the port pins) and one `PortSession` per
-USB interface: one per port on `multiprobe`, otherwise one. A session holds the
+USB interface (`config::INTERFACES`, one on a single-port build). A session holds the
 connected state, the transfer configuration, the `DAP_SWD_Configure` byte and the poll
 task's view of its target. Both live behind one mutex, so a command and a poll never
 share the wire.
@@ -73,7 +73,7 @@ share the wire.
   otherwise; with it off, green during a session and off otherwise.
 - **LED** (`neopixel` feature): renders each port's status on the onboard WS2812 and, on
   multiport builds, the per-port strip.
-- **Port button** (`multiport-lines`): cycles the selected port.
+- **Port button** (`multiport` with one interface): moves the interface to the next port.
 
 The current monitor runs in `bin`, not `lib`: `bin` publishes each reading to
 `lib::monitor`, and `DAP_Vendor4` answers from the latest one.
@@ -109,9 +109,9 @@ don't arm it.
 | `usb.rs` | USB bulk device: one interface and command loop per `PortSession`, request framing and ZLPs, the MAC-derived serial, and the data-toggle reset on SET_CONFIGURATION (see [cmsis-dap.md](cmsis-dap.md)) |
 | `poll.rs` | Background target poll and the LED states it sets, described above |
 | `pins.rs` | Compile-time checks on every pin in `config.rs` (see [hardware.md](hardware.md#pin-checks)). They stand in for typed pin ownership, since the firmware takes pads by number |
-| `port.rs` | Port pins and per-port settings: `Ports` (enable pins, which port is on the wire, which ports are polled, and in `multiprobe` each port's nRESET). `Ports::new` connects SPI2 to port 0 at boot and holds every other SWCLK low. Lines mode's `select(port)` and button task; `multiprobe`'s `route(port)`, which moves the wire for one command without touching any session |
+| `port.rs` | Port pins and per-port settings: `Ports` (enable pins, which port is on the wire, each interface's port, which ports are polled, and with several interfaces each port's nRESET). `Ports::new` connects SPI2 to port 0 at boot and holds every other SWCLK low. `select`, which moves one interface to another port and ends its session; `route(port)`, which moves the wire for one command without touching any session (several interfaces only); the button task (one interface only) |
 | `bootloader.rs` | The update-mode flag (an RTC-RAM word, accessed volatile), the PHY switch and the purple blink; the panic path and the hang watchdog above |
-| `dap/probe.rs` | `Wire`, `PortSession` and `Probe`. `Probe::bind` routes the wire per command and applies the session's `DAP_SWD_Configure` and clock; `PortSession::end` (on `DAP_Disconnect`, USB disable, a lines-mode port switch) releases nRESET and restores the session's defaults |
+| `dap/probe.rs` | `Wire`, `PortSession` and `Probe`. `Probe::bind` routes the wire per command and applies the session's `DAP_SWD_Configure` and clock; `PortSession::end` (on `DAP_Disconnect`, USB disable, a move to another port) releases nRESET and restores the session's defaults |
 | `dap/commands.rs` | CMSIS-DAP command parser and dispatcher |
 | `dap/swd.rs` | SWD protocol types (`Ack`, `Request`) and the SPI-backed `SwdDriver`, which starts on no pads; `connect_port` puts SPI2 and nRESET on a `PORTS` row. nRESET's pad has its input on, so `DAP_SWJ_Pins` can read it |
 | `dap/adiv5.rs` | ADIv5 DP layer: typed DP register access. Never requests DP power-up on its own behalf, and has no AP or memory layer: the host issues those itself as raw `DAP_Transfer` packets |

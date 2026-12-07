@@ -14,18 +14,19 @@ commands are specified in [vendor-commands.md](vendor-commands.md).
   the manufacturer string `esp32-swd`. A device that's given away or sold needs its own
   VID/PID, set in `lib/src/usb.rs` (`VID`, `PID`), `tools/swdprobe/device.py` (`USB_VID`,
   `USB_PID`), `tools/70-esp32-swd.rules` and `hwtests/dap.py`.
-- Interface string `"CMSIS-DAP v2"` (bulk transport, class FF/00/00). On `multiprobe`,
-  one such interface per port, `"CMSIS-DAP v2 port <n>"`.
-- Bulk endpoints EP1 OUT / EP81 IN, 64-byte max packet; on `multiprobe`, interface *n*
-  uses EP *n*+1.
+- Interface string `"CMSIS-DAP v2"` (bulk transport, class FF/00/00). A `multiport` build
+  with several interfaces names each: `"CMSIS-DAP v2 port <n>"` with one interface per
+  port, else `"CMSIS-DAP v2 interface <n>"` ([multiport.md](multiport.md#interface-names)).
+- Bulk endpoints EP1 OUT / EP81 IN, 64-byte max packet; with several interfaces, interface
+  *n* uses EP *n*+1.
 - Serial: the chip's base MAC as 12 uppercase hex digits, such as `F412FAE043A8` (also
   `DAP_Info` 0x03).
 - In update mode the probe is the ROM's USB-Serial-JTAG device, `303a:1001`, whose serial
   is the same MAC with colons (`F4:12:FA:E0:43:A8`). `swdprobe` uses this to find the same
   probe in both modes.
 
-probe-rs identifies the probe as CMSIS-DAP v2 and uses the bulk endpoints. On `multiprobe`
-it sees one probe per interface, selected as `1209:0001-<n>:<serial>`; a bare
+probe-rs identifies the probe as CMSIS-DAP v2 and uses the bulk endpoints. With several
+interfaces it sees one probe per interface, selected as `1209:0001-<n>:<serial>`; a bare
 `1209:0001:<serial>` matches them all, and probe-rs then prompts, or fails without a
 terminal.
 
@@ -76,10 +77,10 @@ of `DAP_Transfer` (refused, below), and driving SWCLK or SWDIO from `DAP_SWJ_Pin
   `DAP_SWJ_Sequence`). It releases nRESET, as the reference firmware does; hosts assert it
   after connecting, so connect-under-reset works.
 - **Sessions:** `DAP_Disconnect`, disabled endpoints (bus reset, SET_CONFIGURATION 0) and
-  a lines-mode port switch end the interface's session: nRESET released, and
+  moving the interface to another port end the interface's session: nRESET released, and
   `DAP_TransferConfigure`, `DAP_SWD_Configure` and `DAP_SWJ_Clock` back to their defaults
-  (100 WAIT retries, 1-cycle turnaround, no forced data phase, 2 MHz). On `multiprobe`,
-  each interface's session state is its own.
+  (100 WAIT retries, 1-cycle turnaround, no forced data phase, 2 MHz). Each interface's
+  session state is its own.
 
 ## USB framing
 

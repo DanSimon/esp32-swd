@@ -54,27 +54,31 @@ there's one candidate; set `ESPFLASH_PORT=/dev/ttyACM0` (say) when there are sev
 | `neopixel` | WS2812 status LED on `PIN_NEOPIXEL`: red = no target, green = target, white blink = transfers, off = polling off (see [hardware.md](hardware.md#status-led)). On multiport builds also the per-port strip on `PIN_PORT_LEDS`. Off → the LED code and the RMT peripheral are compiled out, and the pin is left alone |
 | `poll` | Every port is polled from boot. The background target poll is a DPIDR read (after a JTAG-to-SWD switch until a target answers) every 100 ms on each polled port with no host session active. It never requests DP power-up, so it leaves the target's power state alone. Every build can poll, and a host switches it per port at run time (`swdprobe poll`). Off → polling starts off on every port, so the probe never drives the wire unless a host asks it to, turning polling on included |
 | `ina219` / `ina226` / `ina228` | Enable the current monitor and select its chip (none by default). See [hardware.md](hardware.md#current-monitor) |
-| `multiport-lines` | Several target boards, one selected at a time by the host or a button. See [multiport.md](multiport.md) |
-| `multiprobe` | Several target boards, one CMSIS-DAP interface each, all usable at once. See [multiport.md](multiport.md) |
+| `multiport` | Several target boards, with as many CMSIS-DAP interfaces as `ESP32_SWD_INTERFACES` says, each routed to one board at a time and usable at once. See [multiport.md](multiport.md) |
 | `test-pins` | Skips USB; blinks port 0's SWDIO, SWCLK and nRESET in turn, for hardware bring-up |
 | `test-swd` | Skips USB; loops a bare SWD comms test (JTAG-to-SWD switch, DPIDR read, power-up) |
 
-Internal features, enabled by the ones above: `current-monitor` (by a chip feature) and
-`multiport` (by either multiport mode).
+An internal feature, enabled by the ones above: `current-monitor` (by a chip feature).
+
+`ESP32_SWD_INTERFACES`, read at build time, sets a `multiport` build's interface count:
+1 to 4 and at most the port count, defaulting to the port count up to 4. With 1 a host
+switches one interface between the boards; with one per port every board has its own
+interface. A single-port build refuses any value but 1. Cargo rebuilds when it changes.
 
 The `bin` crate depends on `esp32-swd` with `default-features = false`, so its own
 `neopixel` and `poll` features are what turn the library's LED on and its polling on at boot.
 
 Every feature combination builds warning-free, except the ones that refuse to build on
-purpose: two INA chips, both multiport modes together, and the default multiport port
-table with an INA chip (its pins overlap the I²C bus).
+purpose: two INA chips, and the default multiport port table with an INA chip (its pins
+overlap the I²C bus).
 
 ```bash
 cargo run --release --features ina228                # the example board
 cargo run --release --no-default-features            # bare probe: no LED, polling off, no monitor
 cargo run --release --no-default-features --features ina226   # current monitor only
-cargo run --release --features multiport-lines       # several boards, one at a time
-cargo run --release --features multiprobe            # several boards, all at once
+cargo run --release --features multiport             # several boards, one interface each
+ESP32_SWD_INTERFACES=1 cargo run --release --features multiport   # several boards, one at a time
+ESP32_SWD_INTERFACES=2 cargo run --release --features multiport   # two at a time
 cargo run --release --features test-swd
 ```
 
