@@ -56,7 +56,7 @@ def test_info(bus: FakeBus) -> None:
     assert output.splitlines() == [
         f"serial    {SERIAL}",
         "firmware  0.2.0",
-        "features  poll, multiport-lines, neopixel",
+        "features  poll, port-switching, neopixel",
         "ports     3 (port 0 selected)",
         "polling   on",
         "target    present, DPIDR 0x2BA01477",
@@ -94,7 +94,7 @@ def test_info_on_firmware_without_the_polling_command(bus: FakeBus) -> None:
 
 def test_info_port_leds(bus: FakeBus) -> None:
     bus.add_multiprobe(features=0b11_0101)
-    assert "features  poll, multiprobe, neopixel, port-leds\n" in run("info")[1]
+    assert "features     poll, multi-interface, neopixel, port-leds\n" in run("info")[1]
 
 
 def test_info_multiprobe(bus: FakeBus) -> None:
@@ -103,15 +103,46 @@ def test_info_multiprobe(bus: FakeBus) -> None:
     code, output = run("info")
     assert code == 0
     assert output.splitlines() == [
-        f"serial    {SERIAL}",
-        "firmware  0.2.0",
-        "features  poll, multiprobe, neopixel",
-        "ports     4, one interface each",
-        "polling   on",
-        f"port 0    1209:0001-0:{SERIAL}  present, DPIDR 0x2BA01477",
-        f"port 1    1209:0001-1:{SERIAL}  present, DPIDR 0x2BA01477",
-        f"port 2    1209:0001-2:{SERIAL}  in use",
-        f"port 3    1209:0001-3:{SERIAL}  present, DPIDR 0x2BA01477",
+        f"serial       {SERIAL}",
+        "firmware     0.2.0",
+        "features     poll, multi-interface, neopixel",
+        "ports        4",
+        "interfaces   4 (0 → port 0, 1 → port 1, 2 → port 2, 3 → port 3)",
+        "polling      on",
+        f"interface 0  1209:0001-0:{SERIAL}  port 0: present, DPIDR 0x2BA01477",
+        f"interface 1  1209:0001-1:{SERIAL}  port 1: present, DPIDR 0x2BA01477",
+        f"interface 2  1209:0001-2:{SERIAL}  port 2: in use",
+        f"interface 3  1209:0001-3:{SERIAL}  port 3: present, DPIDR 0x2BA01477",
+    ]
+
+
+def test_info_matrix(bus: FakeBus) -> None:
+    fake = bus.add_matrix()
+    fake.routes = [1, 3]
+    fake.polled = 0b0111
+    code, output = run("info")
+    assert code == 0
+    assert output.splitlines() == [
+        f"serial       {SERIAL}",
+        "firmware     0.2.0",
+        "features     poll, port-switching, multi-interface, neopixel",
+        "ports        4",
+        "interfaces   2 (0 → port 1, 1 → port 3)",
+        "polling      on for ports 0, 1, 2, off for port 3",
+        f"interface 0  1209:0001-0:{SERIAL}  port 1: present, DPIDR 0x2BA01477",
+        f"interface 1  1209:0001-1:{SERIAL}  port 3: unknown (polling off)",
+    ]
+
+
+def test_info_json_matrix(bus: FakeBus) -> None:
+    fake = bus.add_matrix()
+    fake.routes = [3, 0]
+    info = json.loads(run("info", "--json")[1])
+    assert (info["interfaces"], info["routes"]) == (2, [3, 0])
+    assert (info["port_switching"], info["multi_interface"]) == (True, True)
+    assert [(p["interface"], p["port"], p["selector"]) for p in info["ports"]] == [
+        (0, 3, f"1209:0001-0:{SERIAL}"),
+        (1, 0, f"1209:0001-1:{SERIAL}"),
     ]
 
 
@@ -125,6 +156,7 @@ def test_info_json_multiprobe(bus: FakeBus) -> None:
     assert info["polling"] == [True, True]
     assert info["ports"] == [
         {
+            "interface": 0,
             "port": 0,
             "selector": f"1209:0001-0:{SERIAL}",
             "in_use": True,
@@ -132,6 +164,7 @@ def test_info_json_multiprobe(bus: FakeBus) -> None:
             "dpidr": None,
         },
         {
+            "interface": 1,
             "port": 1,
             "selector": f"1209:0001-1:{SERIAL}",
             "in_use": False,
@@ -209,6 +242,20 @@ def test_select(bus: FakeBus) -> None:
     fake = bus.add_probe()
     assert run("select", "2") == (0, "Selected port 2\n")
     assert fake.selected == 2
+
+
+def test_select_an_interface(bus: FakeBus) -> None:
+    fake = bus.add_matrix()
+    assert run("select", "3", "--interface", "1") == (0, "Routed interface 1 to port 3\n")
+    assert fake.routes == [0, 3]
+
+
+def test_select_a_held_port(bus: FakeBus) -> None:
+    fake = bus.add_matrix()
+    code, output = run("select", "1")
+    assert code == 1
+    assert "held by interface 1" in output
+    assert fake.routes == [0, 1]
 
 
 def test_failures_are_one_line_and_non_zero(bus: FakeBus) -> None:

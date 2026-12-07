@@ -55,20 +55,40 @@ def test_enter_bootloader() -> None:
         protocol.decode_enter_bootloader(b"\x80\xff")
 
 
-def test_port_info() -> None:
+def test_port_info_from_firmware_without_routes() -> None:
     assert protocol.decode_port_info(b"\x81\x00\x03\x02") == PortInfo(3, 2)
-    assert protocol.decode_port_info(b"\x81\x00\x03\x02\xaa") == PortInfo(3, 2)
 
 
-@pytest.mark.parametrize("response", [b"\x81", b"\x81\x00\x03", b"\x81\x01\x03\x02", b"\x81\xff"])
+def test_port_info_with_routes() -> None:
+    response = b"\x81\x00\x04\x03\x02\x01\x01\x03"
+    assert protocol.decode_port_info(response) == PortInfo(4, 3, 2, 1, (1, 3))
+    assert protocol.decode_port_info(response + b"\xaa") == PortInfo(4, 3, 2, 1, (1, 3))
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        b"\x81",
+        b"\x81\x00\x03",
+        b"\x81\x01\x03\x02",
+        b"\x81\xff",
+        # Route fields cut short.
+        b"\x81\x00\x04\x03\x02",
+        b"\x81\x00\x04\x03\x02\x01\x01",
+        # The asking interface past the last, or not on the port it reports.
+        b"\x81\x00\x04\x03\x02\x02\x01\x03",
+        b"\x81\x00\x04\x03\x02\x00\x01\x03",
+    ],
+)
 def test_port_info_malformed(response: bytes) -> None:
     with pytest.raises(ProtocolError):
         protocol.decode_port_info(response)
 
 
 def test_port_select() -> None:
-    assert protocol.decode_port_select(b"\x82\x00")
-    assert not protocol.decode_port_select(b"\x82\xff")
+    assert protocol.decode_port_select(b"\x82\x00") == protocol.STATUS_OK
+    assert protocol.decode_port_select(b"\x82\x01") == protocol.STATUS_PORT_HELD
+    assert protocol.decode_port_select(b"\x82\xff") == protocol.STATUS_ERROR
 
 
 def test_status() -> None:
@@ -76,8 +96,8 @@ def test_status() -> None:
         poll=True,
         current_monitor=False,
         led=True,
-        multiport_lines=False,
-        multiprobe=False,
+        port_switching=False,
+        multi_interface=False,
         port_leds=False,
         target=TargetState.PRESENT,
         dpidr=0x2BA01477,
@@ -91,8 +111,8 @@ def test_status_feature_bits_are_independent() -> None:
             r.poll,
             r.current_monitor,
             r.led,
-            r.multiport_lines,
-            r.multiprobe,
+            r.port_switching,
+            r.multi_interface,
             r.port_leds,
         )
 

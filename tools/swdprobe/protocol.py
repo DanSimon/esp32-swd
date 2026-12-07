@@ -12,14 +12,16 @@ from .errors import ProtocolError
 # Command IDs.
 DAP_INFO = 0x00
 DAP_VENDOR0 = 0x80  # reboot into update mode
-DAP_VENDOR1 = 0x81  # port info
-DAP_VENDOR2 = 0x82  # port select
+DAP_VENDOR1 = 0x81  # port info and routes
+DAP_VENDOR2 = 0x82  # route the asking interface to a port
 DAP_VENDOR3 = 0x83  # probe status
 DAP_VENDOR4 = 0x84  # current monitor reading
 DAP_VENDOR5 = 0x85  # polling
 
 # Status byte of a command that worked.
 STATUS_OK = 0x00
+# DAP_Vendor2 status: another interface is routed to the port.
+STATUS_PORT_HELD = 0x01
 # Status byte of a command the firmware doesn't implement.
 STATUS_ERROR = 0xFF
 
@@ -35,12 +37,15 @@ STATUS_LEN = 9
 FEATURE_POLL = 1 << 0
 FEATURE_CURRENT_MONITOR = 1 << 1
 FEATURE_NEOPIXEL = 1 << 2
-# Lines mode: several ports, each on its own SWDIO pads, one selected at a time.
-FEATURE_MULTIPORT_LINES = 1 << 3
-# One CMSIS-DAP interface per port, each fixed to its board.
-FEATURE_MULTIPROBE = 1 << 4
+# More ports than interfaces, so a host can move an interface to another port.
+FEATURE_PORT_SWITCHING = 1 << 3
+# More than one CMSIS-DAP interface.
+FEATURE_MULTI_INTERFACE = 1 << 4
 # A per-port status LED strip, one LED per port (multiport builds with the Neopixel).
 FEATURE_PORT_LEDS = 1 << 5
+
+# Bytes of a DAP_Vendor1 response from firmware without routes: status, port count and port.
+PORT_INFO_LEN = 4
 
 # Bytes of a DAP_Vendor4 response; anything past them is a newer field.
 CURRENT_LEN = 23
@@ -52,9 +57,8 @@ POLLING_LEN = 6
 
 
 class TargetState(enum.Enum):
-    """What the probe's poll task last saw on the selected port (on a `multiprobe` build, the
-    asking interface's port), as `DAP_Vendor3` in docs/vendor-commands.md defines it. `ABSENT`
-    doesn't prove nothing is connected."""
+    """What the probe's poll task last saw on the asking interface's port, as `DAP_Vendor3` in
+    docs/vendor-commands.md defines it. `ABSENT` doesn't prove nothing is connected."""
 
     UNKNOWN = 0
     ABSENT = 1
@@ -95,11 +99,15 @@ class CurrentReading:
 
 @dataclass(frozen=True)
 class PortInfo:
-    """How many target ports the probe has, and which one is selected (on a `multiprobe` build,
-    the asking interface's own port)."""
+    """How many target ports the probe has and the asking interface's port (`selected`). From
+    firmware that reports them, also the interface count, the asking interface and every
+    interface's port (`routes[n]` is interface n's); from older firmware these are None."""
 
     count: int
     selected: int
+    interfaces: int | None = None
+    interface: int | None = None
+    routes: tuple[int, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -109,8 +117,8 @@ class StatusReport:
     poll: bool
     current_monitor: bool
     led: bool
-    multiport_lines: bool
-    multiprobe: bool
+    port_switching: bool
+    multi_interface: bool
     port_leds: bool
     target: TargetState
     dpidr: int | None
@@ -181,18 +189,28 @@ def decode_enter_bootloader(response: bytes) -> None:
 
 
 def decode_port_info(response: bytes) -> PortInfo:
-    """Decode a `DAP_Vendor1` response."""
+    """Decode a `DAP_Vendor1` response, with or without the route fields."""
     _require(response, 2)
     if response[1] != STATUS_OK:
         raise ProtocolError(f"bad port info: {response.hex()}")
-    _require(response, 4)
-    return PortInfo(count=response[2], selected=response[3])
+    _require(response, PORT_INFO_LEN)
+    count, selected = response[2], response[3]
+    if len(response) == PORT_INFO_LEN:
+        return PortInfo(count=count, selected=selected)
+    _require(response, PORT_INFO_LEN + 2)
+    interfaces, interface = response[4], response[5]
+    _require(response, PORT_INFO_LEN + 2 + interfaces)
+    routes = tuple(response[PORT_INFO_LEN + 2 : PORT_INFO_LEN + 2 + interfaces])
+    if not 0 <= interface < interfaces or routes[interface] != selected:
+        raise ProtocolError(f"inconsistent port info: {response.hex()}")
+    return PortInfo(count, selected, interfaces, interface, routes)
 
 
-def decode_port_select(response: bytes) -> bool:
-    """Return whether a `DAP_Vendor2` response says the probe accepted the port."""
+def decode_port_select(response: bytes) -> int:
+    """Return a `DAP_Vendor2` response's status: `STATUS_OK`, `STATUS_PORT_HELD`, or anything
+    else for a port the probe refused."""
     _require(response, 2)
-    return response[1] == STATUS_OK
+    return response[1]
 
 
 def decode_status(response: bytes) -> StatusReport:
@@ -217,8 +235,8 @@ def decode_status(response: bytes) -> StatusReport:
         poll=bool(features & FEATURE_POLL),
         current_monitor=bool(features & FEATURE_CURRENT_MONITOR),
         led=bool(features & FEATURE_NEOPIXEL),
-        multiport_lines=bool(features & FEATURE_MULTIPORT_LINES),
-        multiprobe=bool(features & FEATURE_MULTIPROBE),
+        port_switching=bool(features & FEATURE_PORT_SWITCHING),
+        multi_interface=bool(features & FEATURE_MULTI_INTERFACE),
         port_leds=bool(features & FEATURE_PORT_LEDS),
         target=target,
         dpidr=dpidr if target is TargetState.PRESENT else None,

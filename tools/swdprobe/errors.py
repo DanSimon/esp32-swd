@@ -25,16 +25,33 @@ class ProbeBusy(SwdProbeError):
 
 
 class PortInUse(SwdProbeError):
-    """Another process holds the probe's lock, so its port can't be changed."""
+    """Another process holds the lock on the probe, a port or an interface, or every interface
+    that could reach the port is taken, so the port can't be had in time."""
 
 
 class InvalidPort(SwdProbeError, ValueError):
-    """The port number is past the end of the probe's ports, or isn't the selected one."""
+    """The port or interface number is past the end of the probe's, or the port isn't the one
+    asked about."""
+
+
+class NotRouted(InvalidPort):
+    """No interface is routed to the port, so nothing can ask about it or reach it without
+    moving an interface there first (`Probe.use_port`)."""
+
+
+class PortHeld(SwdProbeError):
+    """The probe refused to route an interface to a port another interface is routed to.
+    `holder` is that interface, or None if the probe's routes couldn't be read."""
+
+    def __init__(self, message: str, holder: int | None) -> None:
+        """`holder` is the interface routed to the port."""
+        super().__init__(message)
+        self.holder = holder
 
 
 class NoPortSwitching(SwdProbeError):
-    """The probe has one CMSIS-DAP interface per port (a `multiprobe` build), so there's no port
-    to select: each port is reached through its own interface and probe-rs selector."""
+    """The probe has one CMSIS-DAP interface per port, so there's no port to select: each port
+    is reached through its own interface and probe-rs selector."""
 
 
 class TargetNotFound(SwdProbeError):

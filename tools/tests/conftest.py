@@ -20,10 +20,12 @@ from swdprobe.device import UPDATE_PID, UPDATE_VID
 
 SERIAL = "F412FAE043A8"
 DPIDR = 0x2BA01477
-# Poll, the LED and lines mode, with no current monitor.
+# Poll, the LED and port switching (one interface over several ports), with no current monitor.
 FEATURES = 0b1101
-# Poll, the LED and one interface per port (a multiprobe build).
+# Poll, the LED and several interfaces (one per port).
 MULTIPROBE_FEATURES = 0b1_0101
+# Poll, the LED, port switching and several interfaces (fewer interfaces than ports).
+MATRIX_FEATURES = 0b1_1101
 BUSY = usb.core.USBError("Resource busy", errno=errno.EBUSY)
 
 
@@ -56,8 +58,8 @@ class FakeDevice:
 
 class FakeProbe(FakeDevice):
     """A probe in CMSIS-DAP mode, answering what the firmware answers. `firmware` is the
-    bytes it replies to a request, and None means no reply. With `interfaces` > 1 it is a
-    `multiprobe` build: interface n is port n, on endpoints n+1 OUT / 0x81+n IN."""
+    bytes it replies to a request, and None means no reply. Interface n is on endpoints n+1 OUT /
+    0x81+n IN and starts routed to port n."""
 
     def __init__(
         self,
@@ -71,7 +73,11 @@ class FakeProbe(FakeDevice):
     ) -> None:
         super().__init__(USB_VID, USB_PID, manufacturer, serial, ports)
         self.port_count = port_count
-        self.selected = 0
+        # Each interface's port.
+        self.routes = list(range(interfaces))
+        # False: firmware from before the route fields of DAP_Vendor1 and the held status of
+        # DAP_Vendor2, whose interfaces each stay on their own port.
+        self.vendor1_routes = True
         self.target = target
         self.features = features
         self.interfaces = interfaces
@@ -124,8 +130,13 @@ class FakeProbe(FakeDevice):
         return bool(self.held)
 
     @property
-    def multiprobe(self) -> bool:
-        return self.interfaces > 1
+    def selected(self) -> int:
+        """Interface 0's port."""
+        return self.routes[0]
+
+    @selected.setter
+    def selected(self, port: int) -> None:
+        self.routes[0] = port
 
     def is_kernel_driver_active(self, interface: int) -> bool:
         return False
@@ -164,19 +175,25 @@ class FakeProbe(FakeDevice):
         return inbox.popleft()
 
     def firmware(self, request: bytes) -> bytes | None:
-        # The port the wire is on for this request: the interface's own on a multiprobe build.
-        port = self.interface if self.multiprobe else self.selected
+        # The port the wire is on for this request: the asking interface's.
+        port = self.routes[self.interface]
         match request[0]:
             case 0x00 if request[1] == 0x09:
                 return b"\x00\x05" + b"0.2.0"
             case 0x80:
                 return b"\x80\x00"
             case 0x81:
-                return bytes([0x81, 0x00, self.port_count, port])
+                head = bytes([0x81, 0x00, self.port_count, port])
+                if not self.vendor1_routes:
+                    return head
+                return head + bytes([self.interfaces, self.interface, *self.routes])
             case 0x82:
-                if request[1] >= self.port_count or (self.multiprobe and request[1] != port):
+                to = request[1]
+                if to >= self.port_count:
                     return b"\x82\xff"
-                self.selected = request[1]
+                if to != port and to in self.routes:
+                    return b"\x82\x01" if self.vendor1_routes else b"\x82\xff"
+                self.routes[self.interface] = to
                 return b"\x82\x00"
             case 0x83:
                 polled = self.polled >> port & 1 or not self.vendor5
@@ -223,9 +240,14 @@ class FakeBus:
         return probe
 
     def add_multiprobe(self, ports: int = 4, **kwargs: Any) -> FakeProbe:
-        """Add a probe on the multiprobe build, with one interface per port."""
+        """Add a probe with one interface per port."""
         kwargs.setdefault("features", MULTIPROBE_FEATURES)
         return self.add_probe(port_count=ports, interfaces=ports, **kwargs)
+
+    def add_matrix(self, ports: int = 4, interfaces: int = 2, **kwargs: Any) -> FakeProbe:
+        """Add a probe with fewer interfaces than ports."""
+        kwargs.setdefault("features", MATRIX_FEATURES)
+        return self.add_probe(port_count=ports, interfaces=interfaces, **kwargs)
 
 
 @pytest.fixture
