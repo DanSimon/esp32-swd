@@ -86,9 +86,9 @@ current-monitor chip its probe has, if any:
 | `matrix` | `ESP32_SWD_INTERFACES=2`, `--features multiport` (on a 4-port probe) |
 | `multiprobe` | `--features multiport` (one interface per port) |
 
- The port table in `lib/src/config.rs` must
-match the probe's wiring: a port whose nRESET pad isn't wired to a pull-up gets
-`nreset: None` in a local build, or the nRESET tests fail on it.
+The port table in `lib/src/config.rs` must match the probe's wiring: a port whose nRESET
+pad isn't wired to a pull-up gets `nreset: None` in a local build, or the nRESET tests
+fail on it.
 
 ```bash
 [ESP32_SWD_INTERFACES=<n>] cargo build --release --features <rig's features>
