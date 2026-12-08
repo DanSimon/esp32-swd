@@ -129,10 +129,6 @@ pattern with a different value in each word, built in Python).
 - It works on ports with or without nRESET wired: probe-rs's erase and reset send neither
   `DAP_ResetTarget` nor `DAP_SWJ_Pins`, so a chip whose debug port a pin reset would close
   (erased UICR) is safe.
-- Nothing up to and including the first erase is retried, so a board whose application
-  goes silent on SWD after a detach can fail it, and every test on the rig then errors
-  (see [docs/known-issues.md](../docs/known-issues.md#targets)). Later tests meet only the
-  suite's image, which never sleeps.
 
 ## Checks
 
