@@ -44,14 +44,6 @@ fixes for common set-up problems are in [troubleshooting.md](troubleshooting.md)
   reported protocol errors on one until something else had woken it. With polling on, the
   poll wakes and selects core 0 first, and a cold `probe-rs info` works. With polling off
   it hasn't been checked on the current firmware.
-- **A target whose application sleeps deeply can go silent on SWD after a probe-rs
-  session.** probe-rs clears `C_DEBUGEN` and powers the DP down on detach; an nRF54L15
-  running one such application then stopped answering DPIDR for anywhere from under a
-  second to about 45 s (SWDIO stayed pulled up, so the DP itself wasn't responding), while
-  another nRF54L15 running different code answered within 30 ms, and a held host session
-  (or a halted core) never missed. A bare DP power-down doesn't reproduce it, nor does a
-  minimal `SLEEPDEEP` + `wfi` image, and it is the same in every build, so it's the
-  application, not the probe. Attach again, or attach under reset where nRESET is wired.
 - **nRESET is open-drain**, on the assumption that the target pulls its own reset line up
   (near-universal). A port with `nreset: None` has no reset line, so this doesn't apply to
   it. Push-pull would back-power an unpowered target through that pin and short the ESP32

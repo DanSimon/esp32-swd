@@ -75,11 +75,6 @@ Probably polling is off on that port: turn it on (`uv run swdprobe poll on`), or
 command again, which works once anything has woken the DP. See
 [known-issues.md](known-issues.md#targets).
 
-## A target goes silent for a while after probe-rs detaches
-
-Its application probably sleeps deeply once debug is released. Attach again, or attach
-under reset if nRESET is wired. See [known-issues.md](known-issues.md#targets).
-
 ## probe-rs asks which probe to use, or fails without a terminal
 
 On a `multiport` build with several interfaces, each interface is its own probe, and a
