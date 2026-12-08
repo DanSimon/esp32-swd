@@ -1,6 +1,7 @@
-"""Tests for several ports in use at once on a multiprobe build, one CMSIS-DAP session per
-interface: the probe shares one SWD engine between them a command at a time, and no
-session may see another's traffic."""
+"""Tests for several ports in use at once on a build with several interfaces, one CMSIS-DAP
+session per interface on the port it's routed to: the probe shares one SWD engine between
+them a command at a time, and no session may see another's traffic. Ports no interface is
+routed to sit these tests out."""
 
 from __future__ import annotations
 
@@ -63,10 +64,10 @@ class Failures:
 
 
 @contextmanager
-def sessions(bench: Bench, ports: list[Port] | None = None) -> Iterator[dict[int, dap.Dap]]:
+def sessions(bench: Bench, ports: list[Port]) -> Iterator[dict[int, dap.Dap]]:
     """Open a raw session on each port's interface, all at once, and yield them by port."""
     with ExitStack() as stack:
-        yield {pt.index: stack.enter_context(bench.dap(pt.index)) for pt in ports or bench.ports}
+        yield {pt.index: stack.enter_context(bench.dap(pt.index)) for pt in ports}
 
 
 def run_threads(targets: list[Callable[[], None]]) -> None:
@@ -123,10 +124,11 @@ def block_read(p: dap.Dap, port: Port, expected: list[int], failures: Failures, 
         p.recover()
 
 
-def attach_all(bench: Bench, opened: dict[int, dap.Dap]) -> dict[int, list[int]]:
-    """Attach every session and return each board's code block, for later reads to match."""
+def attach_all(ports: list[Port], opened: dict[int, dap.Dap]) -> dict[int, list[int]]:
+    """Attach every port's session and return each board's code block, for later reads to
+    match."""
     code = {}
-    for port in bench.ports:
+    for port in ports:
         p = opened[port.index]
         got = p.attach()
         assert got == port.dpidr, f"port {port.index}: DPIDR {got:#010x}"
@@ -134,15 +136,16 @@ def attach_all(bench: Bench, opened: dict[int, dap.Dap]) -> dict[int, list[int]]
     return code
 
 
-def test_interleaved(multiprobe_probe: Bench) -> None:
+def test_interleaved(multi_interface_probe: Bench) -> None:
     """With every port's session open and one thread taking turns command by command,
     each port's DPIDR batches and block reads always reach its own board."""
-    bench = multiprobe_probe
+    bench = multi_interface_probe
+    ports = bench.routed()
     failures = Failures()
-    with sessions(bench) as opened:
-        code = attach_all(bench, opened)
+    with sessions(bench, ports) as opened:
+        code = attach_all(ports, opened)
         for n in range(200):
-            for port in bench.ports:
+            for port in ports:
                 p = opened[port.index]
                 k = BATCHES[port.index % len(BATCHES)][n % 3]
                 dpidr_batch(p, port, k, failures, f"round {n}")
@@ -151,13 +154,14 @@ def test_interleaved(multiprobe_probe: Bench) -> None:
 
 
 @pytest.mark.usb
-def test_parallel(multiprobe_probe: Bench) -> None:
+def test_parallel(multi_interface_probe: Bench) -> None:
     """With one thread per port sending DPIDR batches and block reads at once, every
     response comes back complete and right on its own interface."""
-    bench = multiprobe_probe
+    bench = multi_interface_probe
+    ports = bench.routed()
     failures = Failures()
-    with sessions(bench) as opened:
-        code = attach_all(bench, opened)
+    with sessions(bench, ports) as opened:
+        code = attach_all(ports, opened)
 
         def worker(port: Port) -> Callable[[], None]:
             def run() -> None:
@@ -170,18 +174,19 @@ def test_parallel(multiprobe_probe: Bench) -> None:
 
             return run
 
-        run_threads([worker(port) for port in bench.ports])
+        run_threads([worker(port) for port in ports])
     failures.check("300 parallel rounds per port")
 
 
 @pytest.mark.probe_rs
-def test_parallel_probe_rs(multiprobe_probe: Bench) -> None:
+def test_parallel_probe_rs(multi_interface_probe: Bench) -> None:
     """`probe-rs read`s running on every port at once all succeed and each reads its
     own board's CPUID."""
-    bench = multiprobe_probe
+    bench = multi_interface_probe
+    ports = bench.routed()
     failures = Failures()
     cpuid = {}
-    for port in bench.ports:
+    for port in ports:
         with bench.dap(port.index) as p:
             p.attach()
             cpuid[port.index] = p.read_word(CPUID)
@@ -197,7 +202,7 @@ def test_parallel_probe_rs(multiprobe_probe: Bench) -> None:
 
         return run
 
-    run_threads([loop(port) for port in bench.ports])
+    run_threads([loop(port) for port in ports])
     failures.check("15 probe-rs runs per port")
 
 
@@ -215,13 +220,17 @@ def resume(bench: Bench, port: Port, ram: int | None = None) -> None:
 
 
 def hold(
-    bench: Bench, held: Port, disturb: Callable[[list[Port]], Callable[[], None]], what: str
+    bench: Bench,
+    ports: list[Port],
+    held: Port,
+    disturb: Callable[[list[Port]], Callable[[], None]],
+    what: str,
 ) -> None:
     """Halt `held`'s core and write its RAM marker, then keep reading CPUID and the
     marker through that one session, never re-attaching, while `disturb(others)` runs
-    in another thread. Assert every read was right and the core is still halted with
-    the marker in place."""
-    others = [pt for pt in bench.ports if pt.index != held.index]
+    in another thread, `others` being the rest of `ports`. Assert every read was right
+    and the core is still halted with the marker in place."""
+    others = [pt for pt in ports if pt.index != held.index]
     name = f"port {held.index} ({held.chip})"
     original = None
     try:
@@ -264,10 +273,11 @@ def hold(
         resume(bench, held, original)
 
 
-def test_held_session_survives_traffic(multiprobe_probe: Bench) -> None:
+def test_held_session_survives_traffic(multi_interface_probe: Bench) -> None:
     """A halted session on each port (`hold`) is undisturbed while the other ports
     attach, read blocks and line-reset from their own sessions."""
-    bench = multiprobe_probe
+    bench = multi_interface_probe
+    ports = bench.routed()
     failures = Failures()
 
     def traffic(others: list[Port]) -> Callable[[], None]:
@@ -285,16 +295,17 @@ def test_held_session_survives_traffic(multiprobe_probe: Bench) -> None:
 
         return run
 
-    for held in bench.ports:
-        hold(bench, held, traffic, "the other ports attached and read")
+    for held in ports:
+        hold(bench, ports, held, traffic, "the other ports attached and read")
     failures.check("the other ports' traffic")
 
 
 @pytest.mark.probe_rs
-def test_held_session_survives_probe_rs(multiprobe_probe: Bench) -> None:
+def test_held_session_survives_probe_rs(multi_interface_probe: Bench) -> None:
     """A halted session on each port (`hold`) is undisturbed while every other port
     runs `probe-rs read`s, each a full attach and a detach that powers its DP down."""
-    bench = multiprobe_probe
+    bench = multi_interface_probe
+    ports = bench.routed()
     failures = Failures()
 
     def probe_rs_loops(others: list[Port]) -> Callable[[], None]:
@@ -309,17 +320,18 @@ def test_held_session_survives_probe_rs(multiprobe_probe: Bench) -> None:
 
         return lambda: run_threads([loop(port) for port in others])
 
-    for held in bench.ports:
-        hold(bench, held, probe_rs_loops, "probe-rs ran on the other ports")
+    for held in ports:
+        hold(bench, ports, held, probe_rs_loops, "probe-rs ran on the other ports")
     failures.check("probe-rs on the other ports")
 
 
-def test_split_sequence(multiprobe_probe: Bench) -> None:
+def test_split_sequence(multi_interface_probe: Bench) -> None:
     """A JTAG-to-SWD switch sent a byte at a time, with other ports' traffic between
     the pieces, reaches its own port's wire whole and in order: only the whole sequence
     brings a locked-out DP back. A port whose DP doesn't lock out (DPv1) only adds
     traffic; leaked clock edges are `test_split_request`'s to catch."""
-    bench = multiprobe_probe
+    bench = multi_interface_probe
+    ports = bench.routed()
     failures = Failures()
     pieces = [
         *[(8, b"\xff")] * 7,
@@ -329,11 +341,11 @@ def test_split_sequence(multiprobe_probe: Bench) -> None:
         (8, b"\x00"),
     ]
     checked = 0
-    with sessions(bench) as opened:
-        attach_all(bench, opened)
-        for target in bench.ports:
+    with sessions(bench, ports) as opened:
+        attach_all(ports, opened)
+        for target in ports:
             p = opened[target.index]
-            others = [pt for pt in bench.ports if pt.index != target.index]
+            others = [pt for pt in ports if pt.index != target.index]
             p.attach()
             if not p.lock_out():
                 continue
@@ -385,18 +397,19 @@ def other_ports_traffic(
     return run
 
 
-def test_split_request(multiprobe_probe: Bench) -> None:
+def test_split_request(multi_interface_probe: Bench) -> None:
     """Other ports' traffic between the pieces of a hand-sent DPIDR request header puts
     no clock edge on this port's wire: one would clock released (high) SWDIO into the
     header and the DP wouldn't ACK it. Each port first reads DPIDR unsplit, to show the
     framing works."""
-    bench = multiprobe_probe
+    bench = multi_interface_probe
+    ports = bench.routed()
     failures = Failures()
-    with sessions(bench) as opened:
-        attach_all(bench, opened)
-        for target in bench.ports:
+    with sessions(bench, ports) as opened:
+        attach_all(ports, opened)
+        for target in ports:
             p = opened[target.index]
-            others = [pt for pt in bench.ports if pt.index != target.index]
+            others = [pt for pt in ports if pt.index != target.index]
             traffic = other_ports_traffic(opened, others, failures, f"port {target.index}'s read")
             p.attach()
             ack, data = manual_dpidr_read(p)
@@ -415,12 +428,14 @@ def test_split_request(multiprobe_probe: Bench) -> None:
 
 
 @pytest.mark.probe_rs
-def test_reset_isolation(multiprobe_probe: Bench) -> None:
+def test_reset_isolation(multi_interface_probe: Bench) -> None:
     """DAP_ResetTarget and `probe-rs reset` on one port leave every other port's core
     halted, read through sessions held open throughout. DAP_ResetTarget un-halts its own
     core exactly when it reports Execute = 1."""
-    bench = multiprobe_probe
-    opened = {pt.index: dap.Dap(bench.serial, iface=pt.index) for pt in bench.ports}
+    bench = multi_interface_probe
+    routes = bench.routes()
+    ports = bench.routed()
+    opened = {pt.index: dap.Dap(bench.serial, iface=routes.index(pt.index)) for pt in ports}
     live: set[int] = set()
 
     def open_halted(port: Port) -> None:
@@ -430,9 +445,9 @@ def test_reset_isolation(multiprobe_probe: Bench) -> None:
         p.halt()
 
     try:
-        for port in bench.ports:
+        for port in ports:
             open_halted(port)
-        for port in bench.ports:
+        for port in ports:
             p = opened[port.index]
             executed = p.reset_target()
             halted = p.is_halted()
@@ -443,7 +458,7 @@ def test_reset_isolation(multiprobe_probe: Bench) -> None:
             live.discard(port.index)
             out = bench.probe_rs("reset", "--chip", port.chip, port=port.index, timeout=60)
             assert out.returncode == 0, f"port {port.index}: probe-rs reset: {last_line(out)}"
-            for other in bench.ports:
+            for other in ports:
                 if other.index != port.index:
                     assert opened[other.index].is_halted(), (
                         f"resets on port {port.index} un-halted port {other.index}"
@@ -461,40 +476,42 @@ def test_reset_isolation(multiprobe_probe: Bench) -> None:
 
 
 @pytest.mark.usb
-def test_reconfigure_every_interface(multiprobe_probe: Bench) -> None:
+def test_reconfigure_every_interface(multi_interface_probe: Bench) -> None:
     """A SET_CONFIGURATION re-sent while the interfaces' bulk data toggles sit at mixed
     parities resets all of them, as the host resets its own: every interface answers
     its next read."""
     import usb.core
     import usb.util
 
-    bench = multiprobe_probe
+    bench = multi_interface_probe
+    routes = bench.routes()
+    ports = bench.routed()
     failures = Failures()
     dev = dap.find(bench.serial)
     assert dev is not None, f"probe {bench.serial} not found"
     opened: dict[int, dap.Dap] = {}
     try:
-        for port in bench.ports:
-            p = dap.Dap(bench.serial, iface=port.index)
-            if dev.is_kernel_driver_active(port.index):
-                dev.detach_kernel_driver(port.index)
-            usb.util.claim_interface(dev, port.index)
+        for port in ports:
+            p = dap.Dap(bench.serial, iface=routes.index(port.index))
+            if dev.is_kernel_driver_active(p.iface):
+                dev.detach_kernel_driver(p.iface)
+            usb.util.claim_interface(dev, p.iface)
             p.dev = dev
             opened[port.index] = p
             p.drain()
             p.attach()
         sizes = [1, 31, 100]
         for n in range(60):
-            for port in bench.ports:
+            for port in ports:
                 for i in range((n + port.index) % 6):
                     k = sizes[(n + port.index + i) % 3]
                     dpidr_batch(opened[port.index], port, k, failures, f"round {n} before")
-            for port in bench.ports:
-                usb.util.release_interface(dev, port.index)
+            for p in opened.values():
+                usb.util.release_interface(dev, p.iface)
             dev.set_configuration()
-            for port in bench.ports:
-                usb.util.claim_interface(dev, port.index)
-            for port in bench.ports:
+            for p in opened.values():
+                usb.util.claim_interface(dev, p.iface)
+            for port in ports:
                 p = opened[port.index]
                 try:
                     x = p.transfer([(dap.DP_R_DPIDR, None)])
@@ -507,13 +524,13 @@ def test_reconfigure_every_interface(multiprobe_probe: Bench) -> None:
     finally:
         # These sessions bypass Dap's context manager, so end each one here: a
         # session left connected keeps the probe's poll task off its port.
-        for index, p in opened.items():
+        for p in opened.values():
             try:
                 p.disconnect()
             except usb.core.USBError, dap.DapError:
                 pass
             try:
-                usb.util.release_interface(dev, index)
+                usb.util.release_interface(dev, p.iface)
             except usb.core.USBError:
                 pass
         usb.util.dispose_resources(dev)

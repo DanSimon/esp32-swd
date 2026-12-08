@@ -18,8 +18,8 @@ failed=()
 for combo in "${COMBOS[@]}"; do
     name="clippy ${combo:-(default features)}"
     echo "::group::cargo $name"
-    # shellcheck disable=SC2086 # each combo is a list of flags
-    if ! cargo clippy --locked -p esp32-swd-bin $combo -- -D warnings; then
+    split_combo "$combo"
+    if ! env "${COMBO_ENV[@]}" cargo clippy --locked -p esp32-swd-bin "${COMBO_FLAGS[@]}" -- -D warnings; then
         failed+=("$name")
     fi
     echo "::endgroup::"

@@ -1,22 +1,16 @@
 //! The probe's CMSIS-DAP state: the one shared `Wire` (the SWD driver and the port
-//! table's pins, with which port it's routed to), a `PortSession` per USB interface,
-//! and `Probe`, which holds both and runs each command against them.
+//! table's pins, with each interface's route), a `PortSession` per USB interface, and
+//! `Probe`, which holds both and runs each command against them.
 
 use super::adiv5::Adiv5;
 use super::commands;
 use super::swd::SwdDriver;
-
-/// Host sessions, one per USB interface: one per port in `multiprobe`, else one.
-#[cfg(feature = "multiprobe")]
-pub const SESSIONS: usize = crate::config::PORT_COUNT;
-/// Host sessions, one per USB interface: one per port in `multiprobe`, else one.
-#[cfg(not(feature = "multiprobe"))]
-pub const SESSIONS: usize = 1;
+use crate::config::INTERFACES;
 
 /// What the poll task last found on a session's port.
 #[derive(Clone, Copy)]
 pub enum Target {
-    /// No poll has finished since boot, the last port switch or polling coming on, or
+    /// No poll has finished since boot, the last port move or polling coming on, or
     /// the port's polling is off.
     Unknown,
     /// The last poll got no answer.
@@ -25,8 +19,8 @@ pub enum Target {
     Present(u32),
 }
 
-/// The SWD wire, shared by every session: the driver, the port table's pins and which
-/// port is on the wire now (always 0 on a single-port build).
+/// The SWD wire, shared by every session: the driver, the port table's pins, each
+/// interface's port and which port is on the wire now (always 0 on a single-port build).
 pub struct Wire {
     pub adiv5: Adiv5,
     pub ports: crate::port::Ports,
@@ -91,7 +85,7 @@ impl PortSession {
 /// The whole probe: the wire, every session, and the serial `DAP_Info` reports.
 pub struct Probe {
     pub wire: Wire,
-    pub sessions: [PortSession; SESSIONS],
+    pub sessions: [PortSession; INTERFACES],
     pub serial: &'static str,
 }
 
@@ -104,30 +98,25 @@ impl Probe {
                 adiv5: Adiv5::new(swd),
                 ports,
             },
-            sessions: [const { PortSession::new() }; SESSIONS],
+            sessions: [const { PortSession::new() }; INTERFACES],
             serial,
         }
     }
 
-    /// Returns the port session `i` talks to: its own in `multiprobe`, else whichever is
-    /// on the wire.
+    /// Returns the port session `i` talks to: its interface's route.
     pub fn session_port(&self, i: usize) -> usize {
-        #[cfg(feature = "multiprobe")]
-        return i;
-        #[cfg(not(feature = "multiprobe"))]
-        {
-            let _ = i;
-            self.wire.port()
-        }
+        self.wire.ports.route(i)
     }
 
-    /// Returns session `i` and the wire set up for it: routed to port `i` in `multiprobe`,
-    /// with the session's `DAP_SWD_Configure` settings and clock applied.
+    /// Returns session `i` and the wire set up for it: on interface `i`'s port, with the
+    /// session's `DAP_SWD_Configure` settings and clock applied.
     pub fn bind(&mut self, i: usize) -> (&mut PortSession, &mut Wire) {
         let session = &mut self.sessions[i];
         let wire = &mut self.wire;
-        #[cfg(feature = "multiprobe")]
-        crate::port::route(wire, i);
+        #[cfg(feature = "multiport")]
+        if crate::config::MULTI_INTERFACE {
+            crate::port::route(wire, wire.ports.route(i));
+        }
         wire.adiv5.swd.configure(session.swd_config);
         wire.adiv5.swd.set_clock(session.swd_clock_hz);
         (session, wire)
@@ -153,6 +142,7 @@ impl Probe {
         let serial = self.serial;
         let (session, wire) = self.bind(i);
         let mut ctx = commands::Ctx {
+            interface: i,
             session,
             wire,
             serial,

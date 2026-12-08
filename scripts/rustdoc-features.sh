@@ -22,8 +22,8 @@ cd "$(dirname "$0")/.."
 doc_args() {
     local -a words features=() packages=(-p esp32-swd-bin -p esp32-swd)
     local defaults=1 feature i qualified=()
-    # shellcheck disable=SC2206 # each combo is a list of flags
-    words=($1)
+    split_combo "$1"
+    words=("${COMBO_FLAGS[@]}")
     for ((i = 0; i < ${#words[@]}; i++)); do
         case ${words[i]} in
             --no-default-features) defaults=0 ;;
@@ -51,7 +51,8 @@ for combo in "${COMBOS[@]}"; do
     name="doc ${combo:-(default features)}"
     echo "::group::cargo $name"
     mapfile -t args < <(doc_args "$combo")
-    if ! RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --document-private-items "${args[@]}"; then
+    split_combo "$combo"
+    if ! env "${COMBO_ENV[@]}" RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --document-private-items "${args[@]}"; then
         failed+=("$name")
     fi
     echo "::endgroup::"

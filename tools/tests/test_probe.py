@@ -15,6 +15,8 @@ from swdprobe import (
     MonitorState,
     NoCurrentMonitor,
     NoPortSwitching,
+    NotRouted,
+    PortHeld,
     PortInfo,
     PortInUse,
     Probe,
@@ -144,7 +146,7 @@ def test_stale_response_is_drained(bus: FakeBus) -> None:
     fake, probe = only_probe(bus)
     fake.inbox.append(b"\x83\xff")
     fake.inbox.append(b"\x81\x00\x09\x09")
-    assert probe.ports() == PortInfo(3, 0)
+    assert probe.ports() == PortInfo(3, 0, 1, 0, (0,))
 
 
 def test_mismatched_command_id(bus: FakeBus) -> None:
@@ -157,7 +159,7 @@ def test_mismatched_command_id(bus: FakeBus) -> None:
 def test_timeout_gets_one_reset_and_one_retry(bus: FakeBus) -> None:
     fake, probe = only_probe(bus)
     fake.deaf = True
-    assert probe.ports() == PortInfo(3, 0)
+    assert probe.ports() == PortInfo(3, 0, 1, 0, (0,))
     assert fake.resets == 1
     assert fake.requests == [b"\x81", b"\x81"]
     assert not fake.claimed
@@ -190,7 +192,7 @@ def test_busy_claim_is_retried(bus: FakeBus) -> None:
     fake.claim_error = BUSY
     timer = threading.Timer(0.005, lambda: setattr(fake, "claim_error", None))
     timer.start()
-    assert probe.ports() == PortInfo(3, 0)
+    assert probe.ports() == PortInfo(3, 0, 1, 0, (0,))
     timer.join()
 
 
@@ -496,7 +498,7 @@ def test_select_port(bus: FakeBus) -> None:
     fake, probe = only_probe(bus)
     probe.select_port(2)
     assert fake.selected == 2
-    assert probe.ports() == PortInfo(3, 2)
+    assert probe.ports() == PortInfo(3, 2, 1, 0, (2,))
 
 
 def test_select_port_waits_for_the_wire_only_after_a_switch(
@@ -770,6 +772,7 @@ def test_single_interface_selectors_are_bare(bus: FakeBus) -> None:
 def test_multiprobe_status_asks_the_ports_own_interface(bus: FakeBus) -> None:
     fake, probe = only_multiprobe(bus)
     status = probe.status(port=2)
+    assert status.multi_interface and not status.port_switching
     assert status.multiprobe and not status.multiport_lines
     assert (status.port_count, status.selected_port) == (4, 2)
     assert set(fake.request_interfaces) == {2}
@@ -779,7 +782,7 @@ def test_multiprobe_status_uses_any_free_interface(bus: FakeBus) -> None:
     fake, probe = only_multiprobe(bus)
     fake.busy = {0, 1}
     assert probe.status().selected_port == 2
-    assert probe.ports() == PortInfo(4, 2)
+    assert probe.ports() == PortInfo(4, 2, 4, 2, (0, 1, 2, 3))
 
 
 def test_multiprobe_status_on_a_held_port_is_busy(bus: FakeBus) -> None:
@@ -808,14 +811,15 @@ def test_multiprobe_has_no_port_to_select(bus: FakeBus) -> None:
     fake, probe = only_multiprobe(bus)
     with pytest.raises(NoPortSwitching, match=f"1209:0001-1:{SERIAL}"):
         probe.select_port(1)
-    assert fake.requests == []
+    assert fake.requests == [b"\x81"]
 
 
 def test_multiprobe_use_port_gives_the_ports_selector(bus: FakeBus) -> None:
     fake, probe = only_multiprobe(bus)
     with probe.use_port(3) as selector:
         assert selector == f"1209:0001-3:{SERIAL}"
-    assert fake.requests == []
+    assert fake.requests == [b"\x81"]
+    assert fake.request_interfaces == [3]
 
 
 def test_use_port_gives_the_bare_selector_elsewhere(bus: FakeBus) -> None:
@@ -854,12 +858,14 @@ def test_multiprobe_bootloader_through_a_free_interface(bus: FakeBus) -> None:
     fake.busy = {0}
 
     def reboot(request: bytes) -> None:
+        if request[0] != 0x80:
+            return
         bus.devices.remove(fake)
         bus.add_update_device(ports=fake.port_numbers)
 
     fake.after_request = reboot
     assert probe.enter_bootloader().serial == SERIAL
-    assert fake.request_interfaces == [1]
+    assert set(fake.request_interfaces) == {1}
 
 
 def test_multiprobe_wait_for_target(bus: FakeBus) -> None:
@@ -875,7 +881,7 @@ def test_multiprobe_timeout_resyncs_without_a_reset(bus: FakeBus) -> None:
     fake.swallow = 1
     assert probe.status(port=2).selected_port == 2
     assert fake.resets == 0
-    assert fake.requests[:3] == [b"\x83", b"\x00\x01", b"\x83"]
+    assert fake.requests[:3] == [b"\x81", b"\x00\x01", b"\x81"]
     assert set(fake.request_interfaces) == {2}
 
 
@@ -887,3 +893,233 @@ def test_multiprobe_timeout_after_the_resync_gives_up_without_a_reset(bus: FakeB
     assert fake.resets == 0
     assert set(fake.request_interfaces) == {2}
     assert not fake.claimed
+
+
+# Fewer interfaces than ports: routes.
+
+
+def only_matrix(bus: FakeBus, ports: int = 4, interfaces: int = 2) -> tuple[FakeProbe, Probe]:
+    """Add a probe with fewer interfaces than ports and return it with the library's view."""
+    fake = bus.add_matrix(ports, interfaces)
+    return fake, find_probe()
+
+
+def test_routes(bus: FakeBus) -> None:
+    fake, probe = only_matrix(bus)
+    fake.routes = [3, 1]
+    assert probe.routes() == (3, 1)
+    assert probe.ports() == PortInfo(4, 3, 2, 0, (3, 1))
+
+
+def test_routes_from_firmware_without_them(bus: FakeBus) -> None:
+    fake, probe = only_multiprobe(bus)
+    fake.vendor1_routes = False
+    assert probe.routes() == (0, 1, 2, 3)
+    lines = bus.add_probe(serial="BBBBBBBBBBBB")
+    lines.vendor1_routes = False
+    lines.selected = 2
+    assert find_probe("BBBBBBBBBBBB").routes() == (2,)
+
+
+def test_status_reports_the_routes(bus: FakeBus) -> None:
+    fake, probe = only_matrix(bus)
+    fake.routes = [2, 0]
+    status = probe.status(port=0)
+    assert (status.interfaces, status.routes, status.selected_port) == (2, (2, 0), 0)
+    assert status.port_switching and status.multi_interface
+    assert fake.request_interfaces[-1] == 1
+
+
+def test_status_aliases_are_kept(bus: FakeBus) -> None:
+    for add, switching, multi in [
+        (bus.add_probe, True, False),
+        (bus.add_multiprobe, False, True),
+        (bus.add_matrix, True, True),
+    ]:
+        bus.devices.clear()
+        add()
+        status = find_probe().status()
+        assert (status.port_switching, status.multi_interface) == (switching, multi)
+        assert (status.multiport_lines, status.multiprobe) == (switching, multi)
+
+
+def test_status_of_an_unrouted_port(bus: FakeBus) -> None:
+    _, probe = only_matrix(bus)
+    with pytest.raises(NotRouted, match="port 3"):
+        probe.status(port=3)
+    with pytest.raises(NotRouted):
+        probe.port_selector(3)
+    with pytest.raises(InvalidPort):
+        probe.status(port=4)
+
+
+def test_status_follows_a_route_another_client_moved(bus: FakeBus) -> None:
+    fake, probe = only_matrix(bus)
+    assert probe.status(port=1).selected_port == 1
+    fake.routes = [1, 2]
+    assert probe.status(port=1).selected_port == 1
+    assert fake.request_interfaces[-1] == 0
+    with pytest.raises(NotRouted):
+        probe.status(port=0)
+
+
+def test_port_selector_names_the_routed_interface(bus: FakeBus) -> None:
+    fake, probe = only_matrix(bus)
+    fake.routes = [3, 0]
+    assert probe.port_selector(0) == f"1209:0001-1:{SERIAL}"
+    assert probe.interface_selector(0) == probe.selector == f"1209:0001-0:{SERIAL}"
+    with pytest.raises(InvalidPort):
+        probe.interface_selector(2)
+
+
+def test_use_port_takes_the_routed_interface(bus: FakeBus) -> None:
+    fake, probe = only_matrix(bus)
+    with probe.use_port(1) as selector:
+        assert selector == f"1209:0001-1:{SERIAL}"
+    assert fake.routes == [0, 1]
+    assert b"\x82" not in [r[:1] for r in fake.requests]
+
+
+def test_use_port_moves_a_free_interface(bus: FakeBus) -> None:
+    fake, probe = only_matrix(bus)
+    with find_probe().use_port(0), probe.use_port(3) as selector:
+        assert selector == f"1209:0001-1:{SERIAL}"
+        assert fake.routes == [0, 3]
+    assert fake.routes == [0, 3]
+
+
+def test_use_port_keeps_its_own_blocks_boards(bus: FakeBus) -> None:
+    fake, probe = only_matrix(bus)
+    with probe.use_port(0), probe.use_port(1):
+        with pytest.raises(PortInUse, match="port 2"):
+            with probe.use_port(2, timeout=0.01):
+                pass
+        assert fake.routes == [0, 1]
+
+
+def test_use_port_times_out_with_no_free_interface(bus: FakeBus) -> None:
+    fake, probe = only_matrix(bus)
+    other = find_probe()
+    with other.use_port(0), other.use_port(1), pytest.raises(PortInUse):
+        with probe.use_port(2, timeout=0.01):
+            pass
+    assert fake.routes == [0, 1]
+
+
+def test_use_port_waits_for_a_free_interface(bus: FakeBus) -> None:
+    fake, probe = only_matrix(bus)
+    other = find_probe()
+    with other.use_port(0):
+        held = other.use_port(1)
+        held.__enter__()
+        timer = threading.Timer(0.02, held.__exit__, (None, None, None))
+        timer.start()
+        with probe.use_port(2, timeout=5) as selector:
+            assert selector == f"1209:0001-1:{SERIAL}"
+        timer.join()
+    assert fake.routes == [0, 2]
+
+
+def test_use_port_skips_an_interface_another_client_holds(bus: FakeBus) -> None:
+    fake, probe = only_matrix(bus)
+    fake.busy = {0}
+    with probe.use_port(3) as selector:
+        assert selector == f"1209:0001-1:{SERIAL}"
+    assert fake.routes == [0, 3]
+
+
+def test_use_port_rereads_a_route_that_moved(bus: FakeBus) -> None:
+    fake, probe = only_matrix(bus)
+    reads = 0
+
+    def move_interface_0(request: bytes) -> None:
+        nonlocal reads
+        if request == b"\x81":
+            reads += 1
+            if reads == 1:
+                # Another client moves interface 0 after the routes were read.
+                fake.routes[0] = 2
+
+    fake.after_request = move_interface_0
+    with probe.use_port(3) as selector:
+        assert selector == f"1209:0001-1:{SERIAL}"
+    assert fake.routes == [2, 3]
+
+
+def test_use_port_waits_for_the_port_lock(bus: FakeBus) -> None:
+    _, probe = only_matrix(bus)
+    with find_probe().use_port(1), pytest.raises(PortInUse, match="port 1"):
+        with probe.use_port(1, timeout=0.01):
+            pass
+
+
+def test_use_port_past_the_last_port(bus: FakeBus) -> None:
+    _, probe = only_matrix(bus)
+    with pytest.raises(InvalidPort), probe.use_port(4):
+        pass
+
+
+def test_select_port_routes_one_interface(bus: FakeBus) -> None:
+    fake, probe = only_matrix(bus)
+    probe.select_port(3, interface=1)
+    assert fake.routes == [0, 3]
+    assert fake.request_interfaces[-2:] == [1, 1]
+    probe.select_port(3, interface=1)
+    assert fake.routes == [0, 3]
+
+
+def test_select_port_held_by_another_interface(bus: FakeBus) -> None:
+    fake, probe = only_matrix(bus)
+    with pytest.raises(PortHeld, match="interface 1") as e:
+        probe.select_port(1, interface=0)
+    assert e.value.holder == 1
+    assert fake.routes == [0, 1]
+
+
+def test_select_port_refused_by_the_probe_as_held(bus: FakeBus) -> None:
+    fake, probe = only_matrix(bus)
+
+    def take_port_2(request: bytes) -> None:
+        if request == b"\x81" and fake.interface == 0:
+            fake.routes[1] = 2
+
+    fake.after_request = take_port_2
+    with pytest.raises(PortHeld):
+        probe.select_port(2, interface=0)
+    assert fake.routes == [0, 2]
+
+
+def test_select_port_keeps_a_holders_board(bus: FakeBus) -> None:
+    fake, probe = only_matrix(bus)
+    with find_probe().use_port(1):
+        with pytest.raises(PortInUse, match="interface 1"):
+            probe.select_port(3, interface=1)
+        probe.select_port(3, interface=0)
+    assert fake.routes == [3, 1]
+
+
+def test_holder_can_move_its_own_interface(bus: FakeBus) -> None:
+    fake, probe = only_matrix(bus)
+    with probe.use_port(1):
+        probe.select_port(2, interface=1)
+    assert fake.routes == [0, 2]
+
+
+def test_select_port_invalid_interface(bus: FakeBus) -> None:
+    _, probe = only_matrix(bus)
+    with pytest.raises(InvalidPort, match="interface 2"):
+        probe.select_port(3, interface=2)
+
+
+def test_matrix_bootloader_needs_every_lock(bus: FakeBus) -> None:
+    fake, probe = only_matrix(bus)
+    with probe.use_port(3), pytest.raises(PortInUse):
+        find_probe().enter_bootloader()
+    assert not any(r[0] == 0x80 for r in fake.requests)
+
+
+def test_matrix_wait_for_target_asks_interface_0s_port(bus: FakeBus) -> None:
+    fake, probe = only_matrix(bus)
+    fake.routes = [2, 1]
+    assert probe.wait_for_target() == DPIDR
+    assert fake.request_interfaces[-1] == 0

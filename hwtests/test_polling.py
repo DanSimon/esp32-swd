@@ -92,13 +92,14 @@ def test_command(probe: Bench) -> None:
         p.polling(0, dap.POLL_ON)
 
 
-def test_switch_through_another_interface(multiprobe_probe: Bench) -> None:
-    """On multiprobe, another port's interface can switch a port's polling while a session
-    holds the port's own interface, which reads the change back."""
-    bench = multiprobe_probe
+def test_switch_through_another_interface(multi_interface_probe: Bench) -> None:
+    """Another port's interface can switch a port's polling while a session holds the port's
+    own interface, which reads the change back."""
+    bench = multi_interface_probe
     full = every(bench)
-    for port in bench.ports:
-        other = bench.ports[(port.index + 1) % len(bench.ports)]
+    ports = bench.routed()
+    for n, port in enumerate(ports):
+        other = ports[(n + 1) % len(ports)]
         bit = 1 << port.index
         with bench.dap(port.index) as own, bench.dap(other.index) as q:
             own.connect()
@@ -108,8 +109,8 @@ def test_switch_through_another_interface(multiprobe_probe: Bench) -> None:
 
 
 def test_off_stops_reports(probe: Bench) -> None:
-    """With polling off a port's target reads unknown at once and stays so, while other
-    multiprobe ports still read present; with it back on, the port reads present again."""
+    """With polling off a port's target reads unknown at once and stays so, while other ports,
+    on other interfaces, still read present; with it back on, the port reads present again."""
     for port in probe.ports:
         what = f"port {port.index}"
         with probe.dap(port.index) as p:
@@ -121,7 +122,7 @@ def test_off_stops_reports(probe: Bench) -> None:
                 )
                 seen = targets_seen(p, WATCH_S)
                 assert set(seen) == {dap.TARGET_UNKNOWN}, f"{what}: read {sorted(set(seen))}"
-                if probe.multiprobe:
+                if probe.multi_interface:
                     for other in probe.ports:
                         if other.index == port.index:
                             continue
@@ -193,14 +194,15 @@ def test_outlasts_sessions(probe: Bench) -> None:
 
 
 @pytest.mark.ports
-def test_outlasts_port_switch(lines_probe: Bench) -> None:
-    """In lines mode, polling off outlasts a switch to another port and back, while the other,
-    polled port reads present."""
-    bench = lines_probe
+def test_outlasts_port_switch(switching_probe: Bench) -> None:
+    """Polling off outlasts a move to another port and back, while the other, polled port
+    reads present."""
+    bench = switching_probe
     full = every(bench)
+    ports = bench.reachable()
     with bench.dap() as p:
-        for port in bench.ports:
-            other = bench.ports[(port.index + 1) % len(bench.ports)]
+        for n, port in enumerate(ports):
+            other = ports[(n + 1) % len(ports)]
             what = f"port {port.index}, via port {other.index}"
             p.select_port(port.index)
             with polling_off(p, port.index):

@@ -75,14 +75,23 @@ Then run the checks in [CONTRIBUTING.md](../CONTRIBUTING.md#checks).
 
 The [hardware-test suite](../hwtests/README.md) runs against whatever each probe is
 flashed with, so build each rig's firmware from the release tree, flash its probe and run
-the suite once every probe is on its build. The rigs are `single-port`, `multiport-lines`
-and `multiprobe`; build each with its feature (none for `single-port`) plus the
-current-monitor chip its probe has, if any. The port table in `lib/src/config.rs` must
-match the probe's wiring: a port whose nRESET pad isn't wired to a pull-up gets
-`nreset: None` in a local build, or the nRESET tests fail on it.
+the suite once every probe is on its build. The rigs are `single-port` and three
+`multiport` builds told apart by their interface count; build each as below, plus the
+current-monitor chip its probe has, if any:
+
+| Rig | Build |
+|-----|-------|
+| `single-port` | no port feature |
+| `multiport-lines` | `ESP32_SWD_INTERFACES=1`, `--features multiport` |
+| `matrix` | `ESP32_SWD_INTERFACES=2`, `--features multiport` (on a 4-port probe) |
+| `multiprobe` | `--features multiport` (one interface per port) |
+
+The port table in `lib/src/config.rs` must match the probe's wiring: a port whose nRESET
+pad isn't wired to a pull-up gets `nreset: None` in a local build, or the nRESET tests
+fail on it.
 
 ```bash
-cargo build --release --features <rig's features>
+[ESP32_SWD_INTERFACES=<n>] cargo build --release --features <rig's features>
 uv run swdprobe --serial <probe> bootloader      # prints the port
 espflash flash --chip esp32s3 --port <port> target/xtensa-esp32s3-none-elf/release/esp32-swd-bin
 uv run swdprobe list                             # every probe's MODE is `probe`
@@ -91,8 +100,10 @@ uv run swdprobe list                             # every probe's MODE is `probe`
 
 A probe left in update mode (`espflash reset --chip esp32s3 --port <port>` brings it back)
 drops its rig from the run and fails the bootloader test on the others. A probe that
-serves both multiport rigs runs them one after the other, reflashed in between. Every rig
-must pass. Then set the firmware version in the README's "What's verified" to the new
+serves the multiport rigs runs them one after the other, reflashed in between, and ends
+on the `multiprobe` build: with fewer interfaces than ports, a tool that takes port *n* to
+be interface *n* reaches the wrong board (see [multiport.md](multiport.md#selectors)).
+Every rig must pass. Then set the firmware version in the README's "What's verified" to the new
 one, along with any change in what each rig covers.
 
 ### 5. Pull request

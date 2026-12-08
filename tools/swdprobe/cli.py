@@ -13,6 +13,7 @@ from . import (
     CurrentStats,
     FirmwareTooOld,
     NoCurrentMonitor,
+    NotRouted,
     Probe,
     ProbeBusy,
     Status,
@@ -41,9 +42,9 @@ class Group(click.Group):
 @click.pass_context
 def cli(ctx: click.Context, serial: str | None) -> None:
     """Manage esp32-swd probes: find them, read their status and current monitor, switch target
-    ports and background polling, and reboot them into update mode. On a probe with one
-    interface per port (a multiprobe build), each port is its own probe-rs probe, and `info`
-    lists their selectors."""
+    ports and background polling, and reboot them into update mode. On a probe with several
+    CMSIS-DAP interfaces, each interface is its own probe-rs probe, routed to one port, and
+    `info` lists their selectors and ports."""
     ctx.obj = serial
 
 
@@ -100,24 +101,25 @@ def list_command(serial: str | None, as_json: bool) -> None:
 
 
 @dataclasses.dataclass(frozen=True)
-class PortStatus:
-    """One port of a `multiprobe` probe, as `info` shows it: its probe-rs selector, and what its
-    interface reports, or None while another client (such as probe-rs) holds that interface."""
+class InterfaceStatus:
+    """One interface of a probe with several, as `info` shows it: its probe-rs selector, its
+    port, and what it reports, or None while another client (such as probe-rs) holds it."""
 
+    interface: int
     port: int
     selector: str
     status: Status | None
 
 
-def port_statuses(probe: Probe, count: int) -> list[PortStatus]:
-    """Return each port of a `multiprobe` probe, asked through its own interface."""
+def interface_statuses(probe: Probe, routes: tuple[int, ...]) -> list[InterfaceStatus]:
+    """Return each interface of a probe with several, asked through itself."""
     found = []
-    for port in range(count):
+    for interface, port in enumerate(routes):
         try:
             status: Status | None = probe.status(port)
-        except ProbeBusy:
+        except (ProbeBusy, NotRouted):
             status = None
-        found.append(PortStatus(port, probe.port_selector(port), status))
+        found.append(InterfaceStatus(interface, port, probe.interface_selector(interface), status))
     return found
 
 
@@ -155,10 +157,11 @@ def polling_text(polling: list[bool]) -> str:
 
 
 def status_dict(
-    probe: Probe, status: Status, polling: list[bool], ports: list[PortStatus] | None = None
+    probe: Probe, status: Status, polling: list[bool], ports: list[InterfaceStatus] | None = None
 ) -> dict[str, Any]:
-    """Return the JSON form of `info`. A `multiprobe` probe has `ports` (one entry per
-    interface) in place of a selected port's target. `polling` has one entry per port."""
+    """Return the JSON form of `info`. A probe with several interfaces has `ports` (one entry
+    per interface, with its port) in place of a selected port's target. `polling` has one entry
+    per port."""
     info: dict[str, Any] = {
         "serial": probe.serial,
         "usb_path": probe.usb_path,
@@ -179,6 +182,7 @@ def status_dict(
         | {
             "ports": [
                 {
+                    "interface": p.interface,
                     "port": p.port,
                     "selector": p.selector,
                     "in_use": p.status is None,
@@ -192,15 +196,15 @@ def status_dict(
 
 
 def info_lines(
-    probe: Probe, status: Status, polling: list[bool], ports: list[PortStatus] | None = None
+    probe: Probe, status: Status, polling: list[bool], ports: list[InterfaceStatus] | None = None
 ) -> list[tuple[str, str]]:
     """Return the (label, value) lines of `info`."""
     features = [
         name
         for name, on in [
             ("poll", status.poll),
-            ("multiport-lines", status.multiport_lines),
-            ("multiprobe", status.multiprobe),
+            ("port-switching", status.port_switching),
+            ("multi-interface", status.multi_interface),
             ("neopixel", status.led),
             ("port-leds", status.port_leds),
             ("current-monitor", status.current_monitor),
@@ -220,12 +224,18 @@ def info_lines(
             ("target", target_text(status)),
             ("probe-rs", probe.selector),
         ]
+    routes = ", ".join(f"{p.interface} → port {p.port}" for p in ports)
     return [
         *head,
-        ("ports", f"{status.port_count}, one interface each"),
+        ("ports", str(status.port_count)),
+        ("interfaces", f"{len(ports)} ({routes})"),
         ("polling", polling_text(polling)),
         *(
-            (f"port {p.port}", f"{p.selector}  {target_text(p.status) if p.status else 'in use'}")
+            (
+                f"interface {p.interface}",
+                f"{p.selector}  port {p.port}: "
+                + (target_text(p.status) if p.status else "in use"),
+            )
             for p in ports
         ),
     ]
@@ -235,12 +245,13 @@ def info_lines(
 @click.option("--json", "as_json", is_flag=True, help="Print JSON.")
 @click.pass_obj
 def info(serial: str | None, as_json: bool) -> None:
-    """Show a probe's firmware, features, ports, polling and target. On a multiprobe build, show
-    each port's probe-rs selector and target, or that another client holds its interface."""
+    """Show a probe's firmware, features, ports, polling and target. On a probe with several
+    interfaces, show each one's probe-rs selector, port and target, or that another client
+    holds it."""
     probe = find_probe(serial)
     status = probe.status()
     polling = probe_polling(probe, status)
-    ports = port_statuses(probe, status.port_count) if probe.multiprobe else None
+    ports = interface_statuses(probe, status.routes) if probe.multi_interface else None
     if as_json:
         click.echo(json.dumps(status_dict(probe, status, polling, ports), indent=2))
         return
@@ -330,12 +341,24 @@ def current(serial: str | None, samples: int, interval: float, as_json: bool) ->
 
 @cli.command()
 @click.argument("port", type=int)
+@click.option(
+    "--interface",
+    type=click.IntRange(min=0),
+    default=0,
+    show_default=True,
+    help="Interface to route, on a probe with several.",
+)
 @click.pass_obj
-def select(serial: str | None, port: int) -> None:
-    """Select target PORT. Any debug session on the old port is dropped. A multiprobe build
+def select(serial: str | None, port: int, interface: int) -> None:
+    """Route an interface to target PORT. Any debug session the interface had on its old port
+    is dropped; a port another interface holds is refused. A probe with one interface per port
     has nothing to select: use the port's own probe-rs selector, from `info`."""
-    find_probe(serial).select_port(port)
-    click.echo(f"Selected port {port}")
+    probe = find_probe(serial)
+    probe.select_port(port, interface)
+    if probe.multi_interface:
+        click.echo(f"Routed interface {interface} to port {port}")
+    else:
+        click.echo(f"Selected port {port}")
 
 
 @cli.command()

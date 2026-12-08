@@ -5,14 +5,14 @@ DAP_Info string IDs. -->
 
 esp32-swd adds six commands to CMSIS-DAP, in the range the specification reserves for
 vendors, plus the standard string IDs in `DAP_Info`. They manage the probe itself and report
-its current monitor. None of them touches the SWD wire, except that selecting a port changes
-which board the wire reaches, and switching polling decides whether the background poll
+its current monitor. None of them touches the SWD wire, except that moving an interface
+changes which board it reaches, and switching polling decides whether the background poll
 reaches a port.
 
 Hosts send them like any other CMSIS-DAP command, over the bulk endpoints (EP1 OUT, EP81 IN).
-A `multiprobe` build has one CMSIS-DAP interface per port, interface *n* on EP *n*+1 OUT/IN,
+A `multiport` build with several CMSIS-DAP interfaces has interface *n* on EP *n*+1 OUT/IN,
 and answers these on every interface, so a host can manage the probe through whichever one is
-free. A response always starts with the command ID. Firmware that doesn't implement a command
+free ([multiport.md](multiport.md)). A response always starts with the command ID. Firmware that doesn't implement a command
 answers `[id, 0xFF]`.
 
 The [`swdprobe`](../tools/README.md) library wraps all of these.
@@ -31,19 +31,22 @@ The probe resets straight after replying, so the response may never reach the ho
 command as having worked only when the update-mode device appears on the bus. That device is
 `303a:1001`, and its serial is the same MAC as the probe's own serial, written with colons.
 
-The selected port returns to 0 with the reboot. On a `multiprobe` build the reboot ends every
-port's session, whichever interface sent it.
+Every interface returns to its boot port (interface *n* on port *n*) with the reboot, which
+ends every interface's session, whichever interface sent it.
 
 ## `DAP_Vendor1` (0x81): port info
 
 | Direction | Bytes |
 |-----------|-------|
 | Request   | `[0x81]` |
-| Response  | `[0x81, 0x00, port_count, selected]` |
+| Response  | `[0x81, 0x00, port_count, port, interface_count, interface, route_0 … route_{M-1}]` |
 
-`selected` is the port the wire is on. On a `multiprobe` build that is always the asking
-interface's own port, since each interface is fixed to one. A probe built without either
-multiport mode reports a single port 0.
+`port` is the asking interface's port, `interface` the asking interface's number, and
+`route_n` interface *n*'s port, one byte for each of the `interface_count` interfaces. A
+single-port build reports one port and one interface, on port 0. New fields get appended,
+so hosts should ignore any bytes they don't know. Firmware from before the route fields
+sends only the first four bytes; there a one-interface build's `port` is the selected one,
+and a build with an interface per port has interface *n* on port *n*.
 
 ## `DAP_Vendor2` (0x82): port select
 
@@ -52,13 +55,18 @@ multiport mode reports a single port 0.
 | Request   | `[0x82, port]` |
 | Response  | `[0x82, status]` |
 
-`status` is `0x00` for OK and `0xFF` for an invalid port, which leaves the selection alone.
+Routes the asking interface to `port`. `status` is:
 
-Selecting a different port ends any active host session and forgets the target, since the
-wire now goes to another board. Selecting the current port changes nothing.
+- `0x00`: OK, including the port the interface is already on, which changes nothing;
+- `0x01`: another interface is on `port` (on a build with one interface per port, every
+  other port);
+- `0xFF`: past the last port.
 
-Only lines mode switches ports. Every other build answers `0x00` for the one port the asking
-interface has (its own port on a `multiprobe` build, port 0 otherwise) and `0xFF` for any other.
+A refused port moves nothing. Moving to a different port ends the interface's host session
+and forgets its target, since it now reaches another board; other interfaces' sessions carry
+on. Only an interface's own host can move it, so no host can take a board from under another
+interface's debugger. A single-port build answers `0x00` for port 0 and `0xFF` for any
+other.
 
 ## `DAP_Vendor3` (0x83): probe status
 
@@ -72,7 +80,7 @@ interface has (its own port on a `multiprobe` build, port 0 otherwise) and `0xFF
 | 0    | Command  | `0x83` |
 | 1    | Status   | `0x00` OK |
 | 2    | Layout   | Layout version, currently 2 |
-| 3    | Features | Bit 0 polling on at boot (`poll`), bit 1 current monitor, bit 2 `neopixel`, bit 3 `multiport-lines`, bit 4 `multiprobe`, bit 5 per-port LEDs |
+| 3    | Features | Bit 0 polling on at boot (`poll`), bit 1 current monitor, bit 2 `neopixel`, bit 3 port switching, bit 4 several interfaces, bit 5 per-port LEDs |
 | 4    | Target   | 0 unknown, 1 absent, 2 present |
 | 5–8  | DPIDR    | Little-endian, 0 unless the target is present |
 
@@ -81,19 +89,20 @@ changes only for an incompatible layout.
 
 The feature bits say how the firmware was built. Bit 0 means every port is polled from boot;
 every build can poll, and `DAP_Vendor5` switches it per port. The current-monitor bit means a monitor is
-compiled in, whose readings `DAP_Vendor4` reports; the chip itself may still be missing. Bit 3
-means lines mode: several ports, one selected at a time, each on its own SWDIO pads, so a
-deselected board stays wired up and powered, and a port may have no nRESET line
-(`DAP_ResetTarget` then answers Execute = 0). Bit 4 means one CMSIS-DAP interface per port, each
-fixed to its own board and usable at the same time as the others. A build sets at most one of
-bits 3 and 4; with neither, it has a single port. Bit 5 means a multiport build drives a status
-LED strip with one LED per port.
+compiled in, whose readings `DAP_Vendor4` reports; the chip itself may still be missing. Bits 3
+and 4 describe a `multiport` build ([multiport.md](multiport.md)): bit 3 means there are more
+ports than interfaces, so `DAP_Vendor2` can move an interface; bit 4 means more than one
+CMSIS-DAP interface, each usable at the same time as the others. One interface over several
+ports sets bit 3 only, one interface per port bit 4 only, and a build in between both; a
+single-port build sets neither. Firmware from before the `multiport` feature set the same
+bits for its `multiport-lines` and `multiprobe` builds. Bit 5 means a multiport build drives
+a status LED strip with one LED per port.
 
 The target field reports what the background poll task last saw on the asking interface's
 port:
 
 - **Unknown**: polling is off for that port (`DAP_Vendor5`), no poll has finished since
-  boot, the last port switch or polling was turned on, or a host session is open on that
+  boot, the interface's last move or polling was turned on, or a host session is open on that
   interface (`DAP_Connect` to `DAP_Disconnect`). Polling off and an open session both keep
   the poll task off the port.
 - **Absent**: the last poll got no answer. This doesn't prove nothing is connected. The poll
@@ -101,8 +110,8 @@ port:
   reads absent even while a debugger can attach to it.
 - **Present**: the DP answered, and the DPIDR field is filled in.
 
-Polls run every 100 ms, so a board that has just been selected takes at least that long to
-read present.
+Polls run every 100 ms, so a board an interface has just moved to takes at least that long
+to read present.
 
 ## `DAP_Vendor4` (0x84): current reading
 
@@ -135,7 +144,7 @@ monitor that has stopped updating. On an INA228 each reading is the chip's avera
 last ~0.1 s.
 
 The command answers from the stored reading, so it touches neither the SWD wire nor the
-monitor's I²C bus. A `multiprobe` build answers it on every interface with the same probe-wide
+monitor's I²C bus. A build with several interfaces answers it on every interface with the same probe-wide
 reading. New fields get appended, so hosts should ignore any bytes they don't know; an
 incompatible change takes a new command ID. Firmware from before this command answers
 `[0x84, 0xFF]`.
@@ -165,13 +174,14 @@ while a host session is open on it. Once the response is sent, no poll of that p
 After polling is turned on, the target reads unknown until the next poll, at most 100 ms
 later.
 
-The setting belongs to the port. It outlasts host sessions, USB resets and lines-mode port
-switches, and is not saved: every boot, update mode included, starts with every port polled
+The setting belongs to the port. It outlasts host sessions, USB resets and interfaces moving
+on and off the port, and is not saved: every boot, update mode included, starts with every port polled
 in a build with `poll` (`DAP_Vendor3` bit 0) and none polled without it.
 
-The port is named in the request rather than taken from the asking interface: lines mode has
-one interface for every port, and on a `multiprobe` build a port's own interface may be held
-by a debugger. Any interface may switch any port.
+The port is named in the request rather than taken from the asking interface: a port may
+have no interface on it, and the one on it may be held by a debugger. Any interface may
+switch any port. A port no interface is on is never polled; its setting takes effect once
+an interface moves there.
 
 ## `DAP_Info` strings
 

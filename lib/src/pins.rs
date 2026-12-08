@@ -3,17 +3,9 @@
 //! pin on a GPIO the ESP32-S3 has.
 
 use crate::config::{
-    PIN_I2C_SCL, PIN_I2C_SDA, PIN_NEOPIXEL, PIN_PORT_BUTTON, PIN_USB_DM, PIN_USB_DP, PORT_COUNT,
-    PORTS, Port,
+    HAS_PORT_BUTTON, INTERFACES, MAX_INTERFACES, MULTI_INTERFACE, PIN_I2C_SCL, PIN_I2C_SDA,
+    PIN_NEOPIXEL, PIN_PORT_BUTTON, PIN_USB_DM, PIN_USB_DP, PORT_COUNT, PORTS, Port,
 };
-
-#[cfg(all(
-    feature = "multiport",
-    not(any(feature = "multiport-lines", feature = "multiprobe"))
-))]
-compile_error!("`multiport` is internal: enable `multiport-lines` or `multiprobe`");
-#[cfg(all(feature = "multiport-lines", feature = "multiprobe"))]
-compile_error!("`multiport-lines` and `multiprobe` are mutually exclusive");
 
 /// What a GPIO does in a port row.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -54,9 +46,9 @@ const fn may_share(i: usize, a: Role, j: usize, b: Role) -> bool {
     match a {
         // Each port has its own SWDIO and enable pin.
         Role::Enable | Role::Swdio | Role::Sense => false,
-        // Lines mode may share a clock or reset, since only the selected port has a
-        // session; `multiprobe` may not (see docs/multiport.md#the-port-table).
-        Role::Swclk | Role::Nreset => !cfg!(feature = "multiprobe"),
+        // One interface may share a clock or reset, since only its port has a session;
+        // several may not (see docs/multiport.md#the-port-table).
+        Role::Swclk | Role::Nreset => !MULTI_INTERFACE,
     }
 }
 
@@ -122,7 +114,7 @@ const fn table_pins_exist() -> bool {
 }
 
 /// No table pin is one the probe needs for something else: the Neopixel, the port
-/// button (lines mode only), USB, or the SPI flash/PSRAM.
+/// button (`HAS_PORT_BUTTON` only), USB, or the SPI flash/PSRAM.
 const fn avoids_reserved() -> bool {
     let mut pin = 26;
     while pin <= 32 {
@@ -132,7 +124,7 @@ const fn avoids_reserved() -> bool {
         pin += 1;
     }
     table_avoids(PIN_NEOPIXEL)
-        && (!cfg!(feature = "multiport-lines") || table_avoids(PIN_PORT_BUTTON))
+        && (!HAS_PORT_BUTTON || table_avoids(PIN_PORT_BUTTON))
         && table_avoids(PIN_USB_DM)
         && table_avoids(PIN_USB_DP)
 }
@@ -152,7 +144,7 @@ const fn is_usable(pin: u8) -> bool {
 const fn others_are_free() -> bool {
     let neopixel = cfg!(feature = "neopixel");
     let i2c = cfg!(feature = "current-monitor");
-    let button = cfg!(feature = "multiport-lines");
+    let button = HAS_PORT_BUTTON;
     (!neopixel || is_usable(PIN_NEOPIXEL))
         && (!i2c || (is_usable(PIN_I2C_SCL) && is_usable(PIN_I2C_SDA)))
         && (!i2c || PIN_I2C_SCL != PIN_I2C_SDA)
@@ -174,7 +166,7 @@ const fn strip_pin_is_free() -> bool {
             && exists(pin)
             && !is_flash(pin)
             && pin != PIN_NEOPIXEL
-            && !(cfg!(feature = "multiport-lines") && pin == PIN_PORT_BUTTON)
+            && !(HAS_PORT_BUTTON && pin == PIN_PORT_BUTTON)
             && pin != PIN_USB_DM
             && pin != PIN_USB_DP
             && !(cfg!(feature = "current-monitor") && (pin == PIN_I2C_SCL || pin == PIN_I2C_SDA)))
@@ -184,7 +176,7 @@ const _: () = assert!(PORT_COUNT > 0, "PORTS is empty");
 #[cfg(not(feature = "multiport"))]
 const _: () = assert!(
     PORT_COUNT == 1,
-    "PORTS has more than one row: more than one port needs `multiport-lines` or `multiprobe`"
+    "PORTS has more than one row: more than one port needs `multiport`"
 );
 // `DAP_Vendor5` reports the polled ports as a 32-bit mask.
 const _: () = assert!(PORT_COUNT <= 32, "PORTS has more than 32 rows");
@@ -195,13 +187,15 @@ const _: () = assert!(
 const _: () = assert!(
     roles_are_consistent(),
     "PORTS gives a GPIO two roles, or shares an enable pin or a SWDIO or sense pad \
-     (or, in multiprobe, a SWCLK or nRESET)"
+     (or, with more than one interface, a SWCLK or nRESET)"
 );
-// One bulk IN endpoint per interface, and the OTG controller has 4 besides EP0.
-#[cfg(feature = "multiprobe")]
 const _: () = assert!(
-    PORT_COUNT <= 4,
-    "multiprobe has at most 4 ports (USB endpoints)"
+    INTERFACES >= 1 && INTERFACES <= MAX_INTERFACES,
+    "ESP32_SWD_INTERFACES must be from 1 to 4 (USB endpoints)"
+);
+const _: () = assert!(
+    INTERFACES <= PORT_COUNT,
+    "ESP32_SWD_INTERFACES is more than the port count (PORTS rows)"
 );
 const _: () = assert!(
     avoids_reserved(),

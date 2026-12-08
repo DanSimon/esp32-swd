@@ -1,8 +1,7 @@
 """The public API: finding probes, and `Probe`, which reads a probe's status and current monitor,
-switches its background polling, gets a target port ready for probe-rs and reboots the probe
-into update mode. A `Probe` is an identity rather than an open device, so each call claims a USB
-interface and releases it, and probe-rs can run straight after. On a `multiprobe` build each
-port is its own CMSIS-DAP interface, which a call claims in place of switching ports."""
+switches its background polling, routes an interface to a target port for probe-rs and reboots
+the probe into update mode. A `Probe` is an identity rather than an open device, so each call
+claims a USB interface and releases it, and probe-rs can run straight after."""
 
 from __future__ import annotations
 
@@ -11,7 +10,7 @@ import os
 import statistics
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,7 +24,10 @@ from .errors import (
     InvalidPort,
     NoCurrentMonitor,
     NoPortSwitching,
+    NotRouted,
+    PortHeld,
     PortInUse,
+    ProbeBusy,
     ProbeNotFound,
     ProbeTimeout,
     ProtocolError,
@@ -33,6 +35,8 @@ from .errors import (
 )
 from .protocol import (
     INFO_FIRMWARE_VERSION,
+    STATUS_OK,
+    STATUS_PORT_HELD,
     CurrentReading,
     MonitorState,
     PollAction,
@@ -65,22 +69,23 @@ TTY_TIMEOUT_S = 1.0
 # Wait after a port switch before handing the port to probe-rs: ≥20 ms, since a switched wire can
 # take that long to settle and an earlier first transfer can fail with a parity error.
 PORT_SETTLE_S = 0.1
+# How often `select_port` reads the routes again when an interface moves under it.
+ROUTE_ATTEMPTS = 3
 
 
 @dataclass(frozen=True)
 class Status:
-    """A probe's build and what it currently knows about the target on one port: the selected
-    port, or on a `multiprobe` build the port asked about (`selected_port`). `dpidr` is set only
-    when `target` is `TargetState.PRESENT`."""
+    """A probe's build, its ports and routes, and what it currently knows about the target on
+    one port: the asking interface's (`selected_port`). `dpidr` is set only when `target` is
+    `TargetState.PRESENT`."""
 
     firmware_version: str
     # Polling is on at boot (the build's `poll` feature).
     poll: bool
     current_monitor: bool
     led: bool
-    # Lines mode: each port has its own SWDIO pads, so boards stay connected when deselected.
+    # Deprecated aliases of `port_switching` and `multi_interface`, kept for one release.
     multiport_lines: bool
-    # One CMSIS-DAP interface per port, each fixed to its board and usable at once.
     multiprobe: bool
     # A status LED per port, on a strip beside the onboard one.
     port_leds: bool
@@ -90,6 +95,13 @@ class Status:
     dpidr: int | None
     # The background poll runs on this port. With it off the target reads unknown.
     polling: bool
+    # More ports than interfaces, so an interface can be moved to another port.
+    port_switching: bool
+    # More than one CMSIS-DAP interface, each usable at once.
+    multi_interface: bool
+    interfaces: int
+    # Each interface's port: `routes[n]` is interface n's.
+    routes: tuple[int, ...]
 
 
 @dataclass(frozen=True)
@@ -148,11 +160,11 @@ def _lock_dir() -> Path:
 
 
 class _ProbeLock:
-    """An advisory `flock` on one probe, or on one port of a `multiprobe` probe, held across
-    processes. It nests within its `Probe`, so the holder of `use_port` can still call
-    `select_port`. It stops a second process switching ports (or, on a `multiprobe` probe,
-    starting on the same port) under a running `probe-rs`; it only protects callers that use it,
-    so a bare `probe-rs` or the port button still gets through."""
+    """An advisory `flock` held across processes: on a probe with one interface, on the probe;
+    with several, on one interface or one port. It nests within its `Probe`, so the holder of
+    `use_port` can still call `select_port`. It keeps a second client of this library from
+    moving a port's interface (or starting on the same port) under a running `probe-rs`; it only
+    protects callers that use it, so a bare `probe-rs` or the port button still gets through."""
 
     def __init__(self, name: str, what: str) -> None:
         self.name = name
@@ -160,22 +172,23 @@ class _ProbeLock:
         self.file: IO[str] | None = None
         self.depth = 0
 
-    def acquire(self, timeout: float) -> None:
-        """Take the lock, waiting up to `timeout` seconds, or raise `PortInUse`."""
-        if self.depth == 0:
-            file = open(_lock_dir() / f"{self.name}.lock", "a")
-            deadline = time.monotonic() + timeout
-            while True:
-                try:
-                    fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except BlockingIOError:
-                    if time.monotonic() >= deadline:
-                        file.close()
-                        raise PortInUse(f"{self.what} is locked by another process") from None
-                time.sleep(POLL_S)
-            self.file = file
-        self.depth += 1
+    def try_acquire(self, nest: bool = True) -> bool:
+        """Take the lock without waiting, returning whether it was taken. With `nest` false, a
+        lock this `Probe` already holds counts as taken."""
+        if self.depth:
+            if not nest:
+                return False
+            self.depth += 1
+            return True
+        file = open(_lock_dir() / f"{self.name}.lock", "a")
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            file.close()
+            return False
+        self.file = file
+        self.depth = 1
+        return True
 
     def release(self) -> None:
         """Drop one level of the lock, closing the file (which unlocks it) at the last."""
@@ -185,24 +198,65 @@ class _ProbeLock:
             self.file = None
 
 
-class Probe:
-    """One esp32-swd probe in CMSIS-DAP mode. `interfaces` is how many CMSIS-DAP interfaces it
-    has: one per port on a `multiprobe` build (`multiprobe` is then true), else 1.
+def _take_all(locks: Sequence[_ProbeLock], nest: bool = True) -> _ProbeLock | None:
+    """Take every one of `locks` without waiting, or none of them. Returns None when they were
+    taken, else the first that wasn't."""
+    taken: list[_ProbeLock] = []
+    for lock in locks:
+        if not lock.try_acquire(nest):
+            for t in reversed(taken):
+                t.release()
+            return lock
+        taken.append(lock)
+    return None
 
-    `selector` is the probe-rs selector for `--probe` or `$PROBE_RS_PROBE`. On a probe with one
-    interface it reaches whichever port is selected; on a `multiprobe` probe it is port 0's, and
-    `port_selector` names the others."""
+
+@contextmanager
+def _all_locked(locks: Sequence[_ProbeLock], timeout: float) -> Iterator[None]:
+    """Hold every one of `locks` for the block, waiting up to `timeout` seconds for all of them
+    at once, or raise `PortInUse`. Never waits on one lock while holding another, so no order of
+    taking them deadlocks."""
+    deadline = time.monotonic() + timeout
+    while (busy := _take_all(locks)) is not None:
+        if time.monotonic() >= deadline:
+            raise PortInUse(f"{busy.what} is locked by another process")
+        time.sleep(POLL_S)
+    try:
+        yield
+    finally:
+        for lock in reversed(locks):
+            lock.release()
+
+
+class Probe:
+    """One esp32-swd probe in CMSIS-DAP mode, with `interfaces` CMSIS-DAP interfaces, each
+    routed to one of its target ports (see docs/multiport.md).
+
+    `selector` is the probe-rs selector for `--probe` or `$PROBE_RS_PROBE`: with one interface
+    it reaches whichever port that interface is routed to; with several it is interface 0's,
+    and `interface_selector` names the others. A selector reaches whatever port its interface
+    is routed to when probe-rs runs, so on a probe that can switch ports it stays on one board
+    only inside `use_port`."""
 
     def __init__(self, serial: str, usb_path: str, interfaces: int = 1) -> None:
         """Describe a probe found on the bus; this opens nothing."""
         self.serial = serial
         self.usb_path = usb_path
         self.interfaces = interfaces
-        self.selector = self.port_selector(0)
+        self.selector = self.interface_selector(0)
         self._lock = _ProbeLock(serial, f"probe {serial}")
-        self._port_locks = [
-            _ProbeLock(f"{serial}-{n}", f"port {n} of probe {serial}") for n in range(interfaces)
-        ]
+        # With one interface its lock is the probe's.
+        self._interface_locks = (
+            [
+                _ProbeLock(f"{serial}-if{n}", f"interface {n} of probe {serial}")
+                for n in range(interfaces)
+            ]
+            if interfaces > 1
+            else [self._lock]
+        )
+        self._port_locks: dict[int, _ProbeLock] = {}
+        # The routes as last read, interface n on port n until then.
+        self._seen: tuple[int, ...] = tuple(range(interfaces))
 
     def __repr__(self) -> str:
         """Show the probe's serial, USB path and interface count."""
@@ -212,69 +266,151 @@ class Probe:
         )
 
     @property
-    def multiprobe(self) -> bool:
-        """Whether the probe has one CMSIS-DAP interface per port, so nothing switches ports."""
+    def multi_interface(self) -> bool:
+        """Whether the probe has more than one CMSIS-DAP interface, each usable at once."""
         return self.interfaces > 1
 
-    def port_selector(self, port: int) -> str:
-        """Return the probe-rs selector reaching `port`: `1209:0001-<port>:<serial>` on a
-        `multiprobe` probe (a bare selector would make probe-rs prompt for the interface), else
-        `1209:0001:<serial>`, which reaches the selected port. Raises `InvalidPort` on a
-        `multiprobe` probe without that port."""
+    @property
+    def multiprobe(self) -> bool:
+        """Deprecated alias of `multi_interface`, kept for one release."""
+        return self.multi_interface
+
+    def interface_selector(self, interface: int) -> str:
+        """Return the probe-rs selector of `interface`: `1209:0001-<n>:<serial>` on a probe
+        with several interfaces (a bare selector would make probe-rs prompt for one), else
+        `1209:0001:<serial>`. Raises `InvalidPort` past the last interface."""
+        self._check_interface(interface)
         ids = f"{device.USB_VID:04x}:{device.USB_PID:04x}"
-        if self.multiprobe:
-            self._check_port(port)
-            return f"{ids}-{port}:{self.serial}"
+        if self.multi_interface:
+            return f"{ids}-{interface}:{self.serial}"
         return f"{ids}:{self.serial}"
 
-    def _check_port(self, port: int) -> None:
-        """On a `multiprobe` probe, raise `InvalidPort` unless it has an interface for `port`."""
-        if self.multiprobe and not 0 <= port < self.interfaces:
-            raise InvalidPort(f"invalid port {port}: probe has {self.interfaces} port(s)")
+    def port_selector(self, port: int) -> str:
+        """Return the probe-rs selector of the interface routed to `port` now. With one
+        interface that's the bare selector, which reaches whichever port is selected. With
+        several it asks the probe, and raises `NotRouted` if no interface is routed to `port`
+        and `InvalidPort` past the last port. It holds only while the route does, which
+        `use_port` guarantees for its block."""
+        if not self.multi_interface:
+            return self.selector
+        return self.interface_selector(self._interface_for(port, self.ports()))
+
+    def _check_interface(self, interface: int) -> None:
+        """Raise `InvalidPort` unless the probe has `interface`."""
+        if not 0 <= interface < self.interfaces:
+            raise InvalidPort(
+                f"invalid interface {interface}: probe has {self.interfaces} interface(s)"
+            )
+
+    def _check_port(self, port: int, info: PortInfo) -> None:
+        """Raise `InvalidPort` unless the probe has `port`."""
+        if not 0 <= port < info.count:
+            raise InvalidPort(f"invalid port {port}: probe has {info.count} port(s)")
+
+    def _routes(self, info: PortInfo) -> tuple[int, ...]:
+        """Return every interface's port as `info` reports it. Firmware without routes has
+        interface n on port n with several interfaces, and its one interface on the selected
+        port."""
+        if info.routes is not None:
+            return info.routes
+        if self.multi_interface:
+            return tuple(range(self.interfaces))
+        return (info.selected,)
+
+    def _interface_for(self, port: int, info: PortInfo) -> int:
+        """Return the interface `info` has routed to `port`. Raises `InvalidPort` past the last
+        port and `NotRouted` if no interface is routed there."""
+        self._check_port(port, info)
+        routes = self._routes(info)
+        if port not in routes:
+            raise NotRouted(f"no interface of probe {self.serial} is routed to port {port}")
+        return routes.index(port)
+
+    def _port_lock(self, port: int) -> _ProbeLock:
+        """Return the lock on `port` of a probe with several interfaces."""
+        lock = self._port_locks.get(port)
+        if lock is None:
+            lock = _ProbeLock(f"{self.serial}-{port}", f"port {port} of probe {self.serial}")
+            self._port_locks[port] = lock
+        return lock
 
     @contextmanager
     def _locked(self, timeout: float = 0) -> Iterator[None]:
         """Hold the probe's lock for the block."""
-        self._lock.acquire(timeout)
-        try:
+        with _all_locked([self._lock], timeout):
             yield
-        finally:
-            self._lock.release()
-
-    @contextmanager
-    def _port_locked(self, port: int, timeout: float) -> Iterator[None]:
-        """Hold the lock on one port of a `multiprobe` probe for the block."""
-        lock = self._port_locks[port]
-        lock.acquire(timeout)
-        try:
-            yield
-        finally:
-            lock.release()
 
     @contextmanager
     def _session(self, port: int | None) -> Iterator[Session]:
-        """Yield a claimed session for a call about `port`: on a `multiprobe` probe the port's
-        own interface, or any free one for None; elsewhere interface 0, raising `InvalidPort`
-        for a `port` other than the selected one, since the answer would be about another
-        board."""
-        if self.multiprobe:
-            if port is not None:
-                self._check_port(port)
-            interfaces = range(self.interfaces) if port is None else (port,)
-            with claimed(self.serial, self.usb_path, interfaces) as session:
-                yield session
-            return
-        with claimed(self.serial, self.usb_path) as session:
-            if port is not None:
-                info = decode_port_info(session.command(encode_port_info()))
-                if port != info.selected:
-                    raise InvalidPort(f"port {port} isn't selected: port {info.selected} is")
+        """Yield a claimed session for a call about `port`: through the interface routed to it,
+        or any free interface for None. Raises `NotRouted` if no interface is routed to `port`,
+        since the answer would be about another board, and `InvalidPort` past the last port."""
+        session = self._open_for(port)
+        try:
             yield session
+        finally:
+            session.close()
+
+    def _open(self, interfaces: Sequence[int]) -> Session:
+        """Return a session on the first free one of `interfaces`."""
+        session = Session(self.serial, self.usb_path, interfaces)
+        session.open()
+        return session
+
+    def _reads_port(self, session: Session, port: int) -> bool:
+        """Return whether `session`'s interface is routed to `port`, closing it on an error."""
+        try:
+            info = self._note(decode_port_info(session.command(encode_port_info())))
+        except BaseException:
+            session.close()
+            raise
+        return info.selected == port
+
+    def _open_for(self, port: int | None) -> Session:
+        """Return an open session for `_session`. With several interfaces it first tries the
+        one last seen routed to `port`, so a call about one port leaves the others' interfaces
+        alone unless the routes have moved."""
+        everything = range(self.interfaces)
+        if port is None:
+            return self._open(everything)
+        guess = self._seen.index(port) if port in self._seen else None
+        busy: ProbeBusy | None = None
+        if guess is not None:
+            try:
+                session = self._open((guess,))
+            except ProbeBusy as e:
+                busy = e
+            else:
+                if self._reads_port(session, port):
+                    return session
+                session.close()
+        info = self._read_info(everything)
+        if not self.multi_interface and info.selected != port:
+            self._check_port(port, info)
+            raise NotRouted(f"port {port} isn't selected: port {info.selected} is")
+        interface = self._interface_for(port, info)
+        if busy is not None and interface == guess:
+            raise busy
+        session = self._open((interface,))
+        if self._reads_port(session, port):
+            return session
+        session.close()
+        raise NotRouted(f"interface {interface} of probe {self.serial} moved off port {port}")
+
+    def _read_info(self, interfaces: Sequence[int]) -> PortInfo:
+        """Return `DAP_Vendor1`'s answer through the first free one of `interfaces`."""
+        with claimed(self.serial, self.usb_path, interfaces) as session:
+            return self._note(decode_port_info(session.command(encode_port_info())))
+
+    def _note(self, info: PortInfo) -> PortInfo:
+        """Remember the routes `info` reports, for `_open_for`, and return it."""
+        self._seen = self._routes(info)
+        return info
 
     def status(self, port: int | None = None) -> Status:
-        """Return the probe's build, ports and the target on `port`. On a `multiprobe` probe,
-        None asks through any free interface, and the target is that interface's port; elsewhere
-        `port` must be None or the selected port."""
+        """Return the probe's build, ports and routes, and the target on `port`, asking through
+        the interface routed to it; None asks through any free interface, and the target is that
+        interface's port. Raises `NotRouted` if no interface is routed to `port`."""
         with self._session(port) as session:
             report = decode_status(session.command(encode_status()))
             version = decode_info_string(session.command(encode_info(INFO_FIRMWARE_VERSION)))
@@ -285,14 +421,18 @@ class Probe:
             poll=report.poll,
             current_monitor=report.current_monitor,
             led=report.led,
-            multiport_lines=report.multiport_lines,
-            multiprobe=report.multiprobe,
+            multiport_lines=report.port_switching,
+            multiprobe=report.multi_interface,
             port_leds=report.port_leds,
             port_count=ports.count,
             selected_port=ports.selected,
             target=report.target,
             dpidr=report.dpidr,
             polling=polling,
+            port_switching=report.port_switching,
+            multi_interface=report.multi_interface,
+            interfaces=ports.interfaces or self.interfaces,
+            routes=self._routes(ports),
         )
 
     def _polled_mask(self, session: Session) -> int:
@@ -327,9 +467,10 @@ class Probe:
     def set_polling(self, on: bool, port: int | None = None) -> list[bool]:
         """Turn the background poll on or off for `port`, or for every port with None, and
         return whether each port is polled afterwards. Takes no lock and goes through any free
-        interface, since a debugger's session keeps the poll off its port anyway. The setting
-        lasts until the probe reboots. Raises `InvalidPort` past the last port and
-        `FirmwareTooOld` on firmware that can't switch polling."""
+        interface, since a debugger's session keeps the poll off its port anyway. A port no
+        interface is routed to is polled once one is. The setting lasts until the probe reboots.
+        Raises `InvalidPort` past the last port and `FirmwareTooOld` on firmware that can't
+        switch polling."""
         action = PollAction.ON if on else PollAction.OFF
         with self._session(None) as session:
             count = decode_port_info(session.command(encode_port_info())).count
@@ -341,33 +482,81 @@ class Probe:
         return _bits(mask, count)
 
     def ports(self) -> PortInfo:
-        """Return the number of target ports and the selected one (on a `multiprobe` probe, the
-        port of whichever interface answered)."""
-        with self._session(None) as session:
-            return decode_port_info(session.command(encode_port_info()))
+        """Return the number of target ports and the routes, asking through any free interface
+        (whose port is `selected`)."""
+        return self._read_info(range(self.interfaces))
 
-    def select_port(self, port: int) -> None:
-        """Route the probe to `port`, dropping any host session on the old one. Port 0 works on
-        a single-port probe. Raises `InvalidPort` past the last port, `PortInUse` if another
-        process holds the probe's lock, and `NoPortSwitching` on a `multiprobe` probe, whose
-        ports need no selecting (see `use_port`)."""
-        if self.multiprobe:
-            raise NoPortSwitching(
-                f"probe {self.serial} has one interface per port, so there's nothing to select: "
-                f"use port {port}'s selector, {self.port_selector(port)}"
-            )
-        with self._locked():
-            self._select(port)
+    def routes(self) -> tuple[int, ...]:
+        """Return each interface's port (`routes()[n]` is interface n's), asking through any
+        free interface."""
+        return self._routes(self.ports())
+
+    def select_port(self, port: int, interface: int = 0) -> None:
+        """Route `interface` to `port`, ending that interface's host session on its old port.
+        Its own port changes nothing; port 0 works on a single-port probe. Raises
+        `InvalidPort` past the last port or interface, `PortHeld` if another interface is
+        routed to `port`, `PortInUse` if another process holds the lock on the interface or
+        either port (with one interface, the probe's), and `NoPortSwitching` on a probe with
+        one interface per port, whose ports need no selecting (see `use_port`)."""
+        self._check_interface(interface)
+        if not self.multi_interface:
+            with self._locked():
+                self._select(port)
+            return
+        for _ in range(ROUTE_ATTEMPTS):
+            info = self.ports()
+            self._check_port(port, info)
+            routes = self._routes(info)
+            if info.count <= self.interfaces:
+                raise NoPortSwitching(
+                    f"probe {self.serial} has one interface per port, so there's nothing to "
+                    f"select: use port {port}'s selector, {self.interface_selector(routes.index(port))}"
+                )
+            old = routes[interface]
+            if old == port:
+                return
+            if port in routes:
+                raise self._held(port, routes.index(port))
+            locks = [self._interface_locks[interface], self._port_lock(old), self._port_lock(port)]
+            with _all_locked(locks, 0):
+                if self._move(interface, old, port):
+                    return
+        raise PortInUse(f"interface {interface} of probe {self.serial} kept moving")
+
+    def _held(self, port: int, holder: int | None) -> PortHeld:
+        """Return the error for a port another interface is routed to."""
+        by = "another interface" if holder is None else f"interface {holder}"
+        return PortHeld(f"port {port} of probe {self.serial} is held by {by}", holder)
+
+    def _move(self, interface: int, old: int, port: int) -> bool:
+        """Route `interface`, through itself, from `old` to `port`. Returns False, changing
+        nothing, if the probe reports it on another port than `old` once claimed. The caller holds the interface's lock and both
+        ports'. Raises `PortHeld` if another interface is routed to `port` and `ProbeBusy` if
+        another client holds the interface."""
+        with claimed(self.serial, self.usb_path, (interface,)) as session:
+            info = decode_port_info(session.command(encode_port_info()))
+            if info.selected != old:
+                return False
+            status = decode_port_select(session.command(encode_port_select(port)))
+            if status == STATUS_PORT_HELD:
+                routes = info.routes
+                raise self._held(port, routes.index(port) if routes and port in routes else None)
+            if status != STATUS_OK:
+                raise InvalidPort(f"probe refused port {port}")
+            selected = decode_port_info(session.command(encode_port_info())).selected
+            if selected != port:
+                raise ProtocolError(f"routed to port {port} but the probe reports {selected}")
+        time.sleep(PORT_SETTLE_S)
+        return True
 
     def _select(self, port: int) -> None:
-        """Select `port` and read the selection back."""
+        """Select `port` on a probe with one interface and read the selection back."""
         with claimed(self.serial, self.usb_path) as session:
             info = decode_port_info(session.command(encode_port_info()))
-            if not 0 <= port < info.count:
-                raise InvalidPort(f"invalid port {port}: probe has {info.count} port(s)")
+            self._check_port(port, info)
             if port == info.selected:
                 return
-            if not decode_port_select(session.command(encode_port_select(port))):
+            if decode_port_select(session.command(encode_port_select(port))) != STATUS_OK:
                 raise InvalidPort(f"probe refused port {port}")
             selected = decode_port_info(session.command(encode_port_info())).selected
             if selected != port:
@@ -377,26 +566,84 @@ class Probe:
     @contextmanager
     def use_port(self, port: int, timeout: float = 60) -> Iterator[str]:
         """Get `port` ready for probe-rs and keep it for the block, which gets the probe-rs
-        selector reaching it. Waits up to `timeout` seconds for the lock and holds it, so no
-        other client of this library can take the port away: on a probe with one interface
-        that's the probe's lock, and the port is selected and stays selected after the block; on
-        a `multiprobe` probe it's the port's own lock, and other ports stay free."""
-        if self.multiprobe:
-            self._check_port(port)
-            with self._port_locked(port, timeout):
-                yield self.port_selector(port)
+        selector reaching it. Waits up to `timeout` seconds for the locks and holds them, so no
+        other client of this library can take the port away.
+
+        With one interface that's the probe's lock, and the port is selected and stays selected
+        after the block. With several it's the port's lock and the lock of the interface routed
+        to it: one already there, or else a free one, which is moved to the port (ending its
+        session on the port it leaves, whose lock it takes for the move). Other ports and
+        interfaces stay free. Raises `PortInUse` if the port, or every interface that could
+        reach it, stays taken, and `InvalidPort` past the last port."""
+        if not self.multi_interface:
+            with self._locked(timeout):
+                self._select(port)
+                yield self.selector
             return
-        with self._locked(timeout):
-            self._select(port)
-            yield self.selector
+        deadline = time.monotonic() + timeout
+        with _all_locked([self._port_lock(port)], timeout):
+            interface = self._take_interface(port, deadline)
+            try:
+                yield self.interface_selector(interface)
+            finally:
+                self._interface_locks[interface].release()
+
+    def _take_interface(self, port: int, deadline: float) -> int:
+        """Return an interface routed to `port`, holding its lock, moving a free one there if
+        none is. The caller holds `port`'s lock. Retries until `deadline`, then raises
+        `PortInUse`."""
+        while True:
+            # Through the interface last seen on `port` if it's free, so an interface-per-port
+            # probe's other interfaces are left alone.
+            seen = [self._seen.index(port)] if port in self._seen else []
+            try:
+                info: PortInfo | None = self._read_info([*seen, *range(self.interfaces)])
+            except ProbeBusy:
+                info = None
+            if info is not None:
+                self._check_port(port, info)
+                interface = self._reach(port, self._routes(info))
+                if interface is not None:
+                    return interface
+            if time.monotonic() >= deadline:
+                raise PortInUse(
+                    f"no interface of probe {self.serial} could be routed to port {port}: "
+                    "every one is in use"
+                )
+            time.sleep(POLL_S)
+
+    def _reach(self, port: int, routes: tuple[int, ...]) -> int | None:
+        """Take the lock of the interface `routes` has on `port`, or else of a free interface,
+        and move it there; return that interface, or None if none could be had now."""
+        if port in routes:
+            interface = routes.index(port)
+            return interface if self._interface_locks[interface].try_acquire() else None
+        for interface, old in enumerate(routes):
+            locks = [self._interface_locks[interface], self._port_lock(old)]
+            # Not nested: an interface or port this `Probe` holds is some block's.
+            if _take_all(locks, nest=False) is not None:
+                continue
+            moved = False
+            try:
+                moved = self._move(interface, old, port)
+            except (ProbeBusy, PortHeld):
+                pass
+            finally:
+                locks[1].release()
+                if not moved:
+                    locks[0].release()
+            if moved:
+                return interface
+        return None
 
     def wait_for_target(self, timeout: float = 2.0, port: int | None = None) -> int:
         """Wait for the poll task to see a target on `port` and return its DPIDR. `port` is as
-        for `status`, except that None means port 0 on a `multiprobe` probe. Raises
-        `TargetNotFound` on timeout, or at once on a port with polling off. Multidrop targets
-        the poll task doesn't know never read present (see docs/known-issues.md)."""
-        if self.multiprobe and port is None:
-            port = 0
+        for `status`, except that None means interface 0's port on a probe with several
+        interfaces. Raises `TargetNotFound` on timeout, or at once on a port with polling off.
+        Multidrop targets the poll task doesn't know never read present (see
+        docs/known-issues.md)."""
+        if self.multi_interface and port is None:
+            port = self.routes()[0]
         deadline = time.monotonic() + timeout
         while True:
             with self._session(port) as session:
@@ -469,15 +716,17 @@ class Probe:
         """Reboot into update mode and return the device the probe became.
 
         Returns only once that device has enumerated, since the reply alone proves nothing (see
-        `Session.command_rebooting`). The selected port returns to 0 with the reboot, and this
-        `Probe` doesn't apply any more. On a `multiprobe` probe the reboot ends every port's
-        session, so it also takes every port's lock. `espflash reset` brings the probe back
-        without flashing.
+        `Session.command_rebooting`). The routes go back to interface n on port n with the
+        reboot, and this `Probe` doesn't apply any more. On a probe with several interfaces the
+        reboot ends every interface's session, so it also takes every interface's and every
+        port's lock. `espflash reset` brings the probe back without flashing.
         """
         with ExitStack() as locks:
             locks.enter_context(self._locked())
-            for port in range(self.interfaces if self.multiprobe else 0):
-                locks.enter_context(self._port_locked(port, 0))
+            if self.multi_interface:
+                every = [*self._interface_locks]
+                every += [self._port_lock(p) for p in range(self.ports().count)]
+                locks.enter_context(_all_locked(every, 0))
             known = {d.usb_path for d in device.list_update_devices()}
             with self._session(None) as session:
                 response = session.command_rebooting(encode_enter_bootloader())

@@ -1,11 +1,12 @@
 """Tests the port commands and that each port reaches only its own board.
 
-Several ports in use at once on multiprobe is test_concurrency.py's."""
+Several ports in use at once is test_concurrency.py's, and routes between several interfaces
+test_routes.py's."""
 
 import pytest
 
 from . import dap
-from .rigs import Bench, last_line
+from .rigs import Bench, Port, last_line
 
 pytestmark = pytest.mark.ports
 
@@ -15,7 +16,7 @@ ISOLATION_SELECTS = 10
 ISOLATION_READS = 50
 # Bad reads to describe in the assert message; the rest are only counted.
 MAX_SAMPLES = 5
-# What the lines-mode tests write to each board's RAM word while its core is halted.
+# What the port-switching tests write to each board's RAM word while its core is halted.
 MARKER = 0x5EEDF00D
 # Traffic to run on the other ports while a board is deselected.
 DISTURB_WORDS = 256
@@ -42,8 +43,8 @@ def test_round_trip(selecting_probe: Bench) -> None:
 
 
 def test_fixed_ports(multiprobe_probe: Bench) -> None:
-    """On multiprobe, each interface is fixed to its own port: DAP_Vendor2 refuses every
-    other one."""
+    """With one interface per port, each interface stays on its own port: DAP_Vendor2 refuses
+    every other one as held."""
     bench = multiprobe_probe
     count = len(bench.ports)
     for port in bench.ports:
@@ -52,22 +53,23 @@ def test_fixed_ports(multiprobe_probe: Bench) -> None:
             assert p.port_select(port.index) == dap.PORT_OK, f"interface {port.index}: own port"
             for other in range(count):
                 if other != port.index:
-                    assert p.port_select(other) == dap.PORT_INVALID, (
+                    assert p.port_select(other) == dap.PORT_HELD, (
                         f"interface {port.index} accepted port {other}"
                     )
             assert p.port_info() == (count, port.index), f"interface {port.index}: moved"
 
 
-def test_select_while_connected(lines_probe: Bench) -> None:
+def test_select_while_connected(switching_probe: Bench) -> None:
     """Selecting during an attached session drops it cleanly, and a fresh attach reads the
     board on the new port."""
-    bench = lines_probe
+    bench = switching_probe
+    ports = bench.reachable()
     with bench.dap() as p:
-        for port in bench.ports:
+        for port in ports:
             p.select_port(port.index)
             p.attach()
-        current = bench.ports[-1]
-        other = next((pt for pt in bench.ports if pt.dpidr != current.dpidr), bench.ports[0])
+        current = ports[-1]
+        other = next((pt for pt in ports if pt.dpidr != current.dpidr), ports[0])
         assert p.port_select(other.index) == dap.PORT_OK, "select while connected refused"
         x = p.transfer([(dap.DP_R_DPIDR, None)])
         assert not x.ok or x.resp & dap.PROTOCOL_ERROR == 0, "old session fails uncleanly"
@@ -83,21 +85,22 @@ def test_dpidr_per_port(multiport_probe: Bench) -> None:
         assert got == port.dpidr, f"port {port.index} ({port.chip}) reads {got:#010x}"
 
 
-def test_isolation(lines_probe: Bench) -> None:
-    """In lines mode, no deselected board answers alongside the selected one in the DPIDR read
+def test_isolation(switching_probe: Bench) -> None:
+    """No board an interface has left answers alongside the one it's on in the DPIDR read
     after a reset sequence.
 
     Boards answering together read back the OR of their DPIDRs, so only ports whose board's
     DPIDR differs from another's are checked."""
-    bench = lines_probe
-    checked = [pt for pt in bench.ports if any(o.dpidr != pt.dpidr for o in bench.ports)]
+    bench = switching_probe
+    ports = bench.reachable()
+    checked = [pt for pt in ports if any(o.dpidr != pt.dpidr for o in bench.ports)]
     if not checked:
         pytest.skip("every port's board has the same DPIDR")
     bad = 0
     samples: list[str] = []
     with bench.dap() as p:
         for target in checked:
-            others = [pt for pt in bench.ports if pt.index != target.index]
+            others = [pt for pt in ports if pt.index != target.index]
             for n in range(ISOLATION_SELECTS):
                 for other in others:
                     p.select_port(other.index)
@@ -121,9 +124,9 @@ def test_isolation(lines_probe: Bench) -> None:
     assert bad == 0, f"{bad} of {total} first reads bad{detail}"
 
 
-def resume_all(p: dap.Dap, bench: Bench) -> None:
-    """Leave every board running, whatever a failed assert left behind."""
-    for port in bench.ports:
+def resume_all(p: dap.Dap, ports: list[Port]) -> None:
+    """Leave every board in `ports` running, whatever a failed assert left behind."""
+    for port in ports:
         try:
             p.select_port(port.index)
             p.attach()
@@ -132,13 +135,14 @@ def resume_all(p: dap.Dap, bench: Bench) -> None:
             p.resync()
 
 
-def test_deselected_undisturbed(lines_probe: Bench) -> None:
-    """In lines mode, a deselected board stays powered and untouched by other ports' traffic:
-    its core stays halted and a RAM marker intact."""
-    bench = lines_probe
+def test_deselected_undisturbed(switching_probe: Bench) -> None:
+    """A board an interface has left stays powered and untouched by other ports' traffic: its
+    core stays halted and a RAM marker intact."""
+    bench = switching_probe
+    ports = bench.reachable()
     with bench.dap() as p:
         try:
-            for target in bench.ports:
+            for target in ports:
                 what = f"port {target.index} ({target.chip})"
                 p.select_port(target.index)
                 p.attach()
@@ -146,7 +150,7 @@ def test_deselected_undisturbed(lines_probe: Bench) -> None:
                 original = p.read_word(target.ram)
                 p.write_word(target.ram, MARKER)
                 assert p.read_word(target.ram) == MARKER, f"{what}: marker not written"
-                for other in bench.ports:
+                for other in ports:
                     if other.index == target.index:
                         continue
                     p.select_port(other.index)
@@ -162,20 +166,21 @@ def test_deselected_undisturbed(lines_probe: Bench) -> None:
                 p.write_word(target.ram, original)
                 p.resume()
         finally:
-            resume_all(p, bench)
+            resume_all(p, ports)
 
 
-def test_reset_scope(lines_probe: Bench) -> None:
-    """In lines mode, DAP_ResetTarget resets its own board exactly when it answers Execute = 1,
-    and never another board."""
-    bench = lines_probe
+def test_reset_scope(switching_probe: Bench) -> None:
+    """Through an interface that moves between ports, DAP_ResetTarget resets its own board
+    exactly when it answers Execute = 1, and never another board."""
+    bench = switching_probe
+    ports = bench.reachable()
     with bench.dap() as p:
         try:
-            for port in bench.ports:
+            for port in ports:
                 p.select_port(port.index)
                 p.attach()
                 p.halt()
-            for port in bench.ports:
+            for port in ports:
                 p.select_port(port.index)
                 p.attach()
                 executed = p.reset_target()
@@ -185,7 +190,7 @@ def test_reset_scope(lines_probe: Bench) -> None:
                 )
                 if executed:
                     p.halt()
-                for other in bench.ports:
+                for other in ports:
                     if other.index == port.index:
                         continue
                     p.select_port(other.index)
@@ -195,7 +200,7 @@ def test_reset_scope(lines_probe: Bench) -> None:
                         f"un-halted port {other.index} ({other.chip})"
                     )
         finally:
-            resume_all(p, bench)
+            resume_all(p, ports)
 
 
 def nvic_priority(irq: int) -> tuple[int, int]:

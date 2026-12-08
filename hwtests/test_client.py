@@ -13,6 +13,8 @@ import pytest
 from swdprobe import (
     InvalidPort,
     NoPortSwitching,
+    NotRouted,
+    PortHeld,
     PortInUse,
     ProbeBusy,
     TargetNotFound,
@@ -45,30 +47,48 @@ def wait_until(cond: Callable[[], object], timeout: float, what: str) -> None:
 
 def test_listing(probe: Bench) -> None:
     """`list_probes` finds the probe once, with its USB serial, interface count and probe-rs
-    selectors."""
+    selectors; a port no interface is routed to has none."""
     listed = [p for p in list_probes() if p.serial == probe.serial]
     assert len(listed) == 1, f"probe {probe.serial} listed {len(listed)} time(s)"
     client = listed[0]
     with probe.dap() as p:
         assert client.serial == p.dev.serial_number, "serial differs from USB"
+        interfaces = p.routes().interfaces
     assert client.selector.endswith(":" + probe.serial), "selector doesn't name the serial"
-    interfaces = len(probe.ports) if probe.rig == "multiprobe" else 1
-    assert client.interfaces == interfaces, f"{client.interfaces} interface(s) on {probe.rig}"
+    assert client.interfaces == interfaces, (
+        f"{client.interfaces} interface(s), firmware: {interfaces}"
+    )
+    fits = {
+        "multiprobe": interfaces == len(probe.ports),
+        "matrix": 1 < interfaces < len(probe.ports),
+    }.get(probe.rig, interfaces == 1)
+    assert fits, f"{interfaces} interface(s) on {probe.rig}"
+    routes = client.routes()
     for port in probe.ports:
+        if client.multi_interface and port.index not in routes:
+            with pytest.raises(NotRouted):
+                client.port_selector(port.index)
+            continue
         selector = client.port_selector(port.index)
-        iface = f"-{port.index}" if client.multiprobe else ""
+        iface = f"-{routes.index(port.index)}" if client.multi_interface else ""
         assert selector == f"1209:0001{iface}:{probe.serial}", f"port {port.index}: {selector}"
 
 
 def test_status(probe: Bench) -> None:
-    """`status` agrees with what the raw commands report."""
+    """`status` agrees with what the raw commands report, and its deprecated fields with the
+    ones they alias."""
     got = find_probe(probe.serial).status()
     with probe.dap() as p:
         assert got.firmware_version == p.info_str(dap.INFO_FIRMWARE_VERSION), "firmware version"
         assert (got.port_count, got.selected_port) == p.port_info(), "ports"
+        routes = p.routes()
         features = p.status().features
-    assert got.multiport_lines == bool(features & dap.FEATURE_MULTIPORT_LINES), "multiport-lines"
-    assert got.multiprobe == bool(features & dap.FEATURE_MULTIPROBE), "multiprobe"
+    assert (got.interfaces, got.routes) == (routes.interfaces, routes.ports), "routes"
+    switching = bool(features & dap.FEATURE_PORT_SWITCHING)
+    assert got.port_switching == switching, "port switching"
+    assert got.multi_interface == bool(features & dap.FEATURE_MULTI_INTERFACE), "multi-interface"
+    assert got.multiport_lines == got.port_switching, "multiport_lines alias"
+    assert got.multiprobe == got.multi_interface, "multiprobe alias"
     assert got.poll == bool(features & dap.FEATURE_POLL), "poll"
     assert got.polling, "the rig left polling off"
 
@@ -112,16 +132,40 @@ def test_wait_for_target_polling_off(probe: Bench) -> None:
             client.set_polling(True, port.index)
 
 
-def test_status_per_port(multiprobe_probe: Bench) -> None:
-    """On multiprobe, `status(port)` asks that port's interface, and `status()` works through a
+def test_status_per_port(multi_interface_probe: Bench) -> None:
+    """`status(port)` asks the interface routed to that port, and `status()` works through a
     free interface while another is held."""
-    bench = multiprobe_probe
+    bench = multi_interface_probe
     client = find_probe(bench.serial)
-    for port in bench.ports:
+    first, second, *_ = bench.routes()
+    for port in bench.routed():
         assert client.status(port.index).selected_port == port.index, f"port {port.index}"
-    with bench.dap(0):
-        assert client.status().selected_port != 0, "answered through the held interface"
-        assert client.status(1).selected_port == 1, "port 1 while port 0 is held"
+    with bench.dap(first):
+        assert client.status().selected_port != first, "answered through the held interface"
+        assert client.status(second).selected_port == second, (
+            f"port {second} while port {first} is held"
+        )
+
+
+def test_routes(matrix_probe: Bench) -> None:
+    """With more ports than interfaces, `port_selector` raises `NotRouted` for a port no
+    interface is on, `select_port` raises `PortHeld` naming the interface on a port, and
+    `use_port` moves a free interface to a port and yields its selector."""
+    bench = matrix_probe
+    client = find_probe(bench.serial)
+    routes = client.routes()
+    free = next(pt.index for pt in bench.ports if pt.index not in routes)
+    with pytest.raises(NotRouted):
+        client.port_selector(free)
+    with pytest.raises(PortHeld) as held:
+        client.select_port(routes[1], interface=0)
+    assert held.value.holder == 1, f"holder {held.value.holder}"
+    assert client.routes() == routes, "a refused select moved an interface"
+    with client.use_port(free) as selector:
+        now = client.routes()
+        assert free in now, f"port {free} not routed inside use_port: {now}"
+        assert selector == client.interface_selector(now.index(free)), selector
+        assert selector == client.port_selector(free), "port_selector disagrees"
 
 
 @pytest.mark.ports
@@ -140,7 +184,8 @@ def test_select_round_trip(selecting_probe: Bench) -> None:
 
 @pytest.mark.ports
 def test_select_on_multiprobe(multiprobe_probe: Bench) -> None:
-    """On multiprobe, `select_port` raises `NoPortSwitching`, naming the port's own selector."""
+    """With one interface per port, `select_port` raises `NoPortSwitching`, naming the port's own
+    selector."""
     client = find_probe(multiprobe_probe.serial)
     with pytest.raises(NoPortSwitching, match=client.port_selector(1)):
         client.select_port(1)
@@ -159,14 +204,14 @@ def test_busy_while_claimed(probe: Bench) -> None:
 
 @pytest.mark.ports
 def test_lock_blocks_other_clients(probe: Bench) -> None:
-    """`use_port` keeps a second client off the port until the block ends, and on multiprobe
-    locks only that port."""
+    """`use_port` keeps a second client off the port until the block ends, and with several
+    interfaces locks only that port."""
     holder = find_probe(probe.serial)
     other = find_probe(probe.serial)
     with holder.use_port(0):
         with pytest.raises(PortInUse), other.use_port(0, timeout=0):
             pass
-        if holder.multiprobe:
+        if holder.multi_interface:
             with other.use_port(1, timeout=0) as selector:
                 assert selector == holder.port_selector(1), "port 1's selector"
     with other.use_port(0, timeout=0):
@@ -210,7 +255,7 @@ def test_use_port_then_probe_rs(multiport_probe: Bench) -> None:
         # Switch from a board that reads differently, if there is one.
         start = next((pt for pt in others if cpuid[pt.index] != cpuid[target.index]), others[0])
         for n in range(5):
-            if not client.multiprobe:
+            if not client.multi_interface:
                 client.select_port(start.index)
             with client.use_port(target.index) as selector:
                 out = subprocess.run(
@@ -280,6 +325,6 @@ def test_bootloader_round_trip(probe: Bench) -> None:
         what="back in CMSIS-DAP mode",
     )
     back = find_probe(probe.serial)
-    assert back.ports().selected == 0, "port not back to 0 after the reboot"
+    assert back.routes() == tuple(range(back.interfaces)), "routes not as at boot after the reboot"
     want = [default] * len(probe.ports)
     assert back.polling() == want, f"polling not back to the build's default ({default})"

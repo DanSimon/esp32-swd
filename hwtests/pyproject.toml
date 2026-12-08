@@ -42,8 +42,8 @@ hwi_paths = ["."]
 markers = [
     "reads: repeated reads through the probe",
     "usb: USB framing and configuration",
-    "ports: port selection",
-    "concurrency: several ports in use at once (multiprobe)",
+    "ports: port selection and routes",
+    "concurrency: several ports in use at once, through several interfaces",
     "status: what the probe reports about itself",
     "polling: the polling switch (DAP_Vendor5)",
     "protocol: how the probe answers unsupported, malformed and edge-case requests",

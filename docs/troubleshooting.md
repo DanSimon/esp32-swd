@@ -82,11 +82,19 @@ under reset if nRESET is wired. See [known-issues.md](known-issues.md#targets).
 
 ## probe-rs asks which probe to use, or fails without a terminal
 
-On a `multiprobe` build, each port is its own probe, and a selector without the port
-(`1209:0001:<serial>`) matches them all. Name the port: `--probe 1209:0001-<n>:<serial>`.
-`uv run swdprobe info` lists the selectors. See [multiport.md](multiport.md#multiprobe).
+On a `multiport` build with several interfaces, each interface is its own probe, and a
+selector without the interface (`1209:0001:<serial>`) matches them all. Name the
+interface: `--probe 1209:0001-<n>:<serial>`. `uv run swdprobe info` lists the selectors
+and the port each interface is on. See [multiport.md](multiport.md#selectors).
 
-## A current-monitor build with a multiport mode refuses to build
+## probe-rs reaches the wrong board
+
+Where a build has fewer interfaces than ports, a selector names an interface, which
+reaches whichever port it's on when probe-rs runs; someone may have moved it since you
+looked. Check `uv run swdprobe info`, or let `swdprobe`'s `use_port` route and hold it. See
+[multiport.md](multiport.md#selectors).
+
+## A current-monitor build with `multiport` refuses to build
 
 The default multiport port table uses GPIO 8 and 9, which are also the current monitor's
 I²C pins, and the build-time pin check refuses a pin used twice. Move port 2's pins or the

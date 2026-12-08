@@ -1,6 +1,6 @@
-//! USB bulk device presenting CMSIS-DAP v2: one interface per host session (one per port
-//! in `multiprobe`, else one) under one serial. Builds the descriptors and runs one
-//! command loop per interface, each against its own session of the shared probe.
+//! USB bulk device presenting CMSIS-DAP v2: `config::INTERFACES` interfaces, one per host
+//! session, under one serial. Builds the descriptors and runs one command loop per
+//! interface, each against its own session of the shared probe.
 
 use embassy_futures::select::{select, select_array};
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
@@ -12,7 +12,8 @@ use esp_hal::efuse::Efuse;
 use esp_hal::otg_fs::{Usb, asynch};
 use static_cell::StaticCell;
 
-use crate::dap::{Probe, SESSIONS, commands};
+use crate::config::{INTERFACES, PORT_COUNT};
+use crate::dap::{Probe, commands};
 
 /// USB vendor ID: pid.codes. With `PID`, a shared test ID for private testing only; a
 /// device that's given away or sold needs its own (see docs/cmsis-dap.md#usb-identity).
@@ -21,22 +22,30 @@ const VID: u16 = 0x1209;
 const PID: u16 = 0x0001;
 const BULK_MPS: u16 = 64;
 
-/// Interface strings, one per interface: probe-rs needs `CMSIS-DAP` in each.
-#[cfg(not(feature = "multiprobe"))]
-const IFACE_NAMES: [&str; SESSIONS] = ["CMSIS-DAP v2"];
-/// Interface strings, one per interface: probe-rs needs `CMSIS-DAP` in each.
-#[cfg(feature = "multiprobe")]
-const IFACE_NAMES: [&str; SESSIONS] = {
-    const ALL: [&str; 4] = [
+/// Interface strings, one per interface: probe-rs needs `CMSIS-DAP` in each. One
+/// interface is plain `CMSIS-DAP v2`; one per port names its port, the one it's routed to
+/// for good; any other count numbers the interfaces.
+const IFACE_NAMES: [&str; INTERFACES] = {
+    const PORT: [&str; 4] = [
         "CMSIS-DAP v2 port 0",
         "CMSIS-DAP v2 port 1",
         "CMSIS-DAP v2 port 2",
         "CMSIS-DAP v2 port 3",
     ];
-    let mut names = [""; SESSIONS];
+    const INTERFACE: [&str; 4] = [
+        "CMSIS-DAP v2 interface 0",
+        "CMSIS-DAP v2 interface 1",
+        "CMSIS-DAP v2 interface 2",
+        "CMSIS-DAP v2 interface 3",
+    ];
+    let mut names = ["CMSIS-DAP v2"; INTERFACES];
     let mut i = 0;
-    while i < SESSIONS {
-        names[i] = ALL[i];
+    while INTERFACES > 1 && i < INTERFACES {
+        names[i] = if INTERFACES == PORT_COUNT {
+            PORT[i]
+        } else {
+            INTERFACE[i]
+        };
         i += 1;
     }
     names
@@ -60,9 +69,9 @@ pub fn serial() -> &'static str {
 /// Device-level callbacks: the interface strings and the data-toggle reset.
 struct DeviceHandler {
     /// Each interface's string index, in interface order.
-    iface_idx: [StringIndex; SESSIONS],
+    iface_idx: [StringIndex; INTERFACES],
     /// Each interface's bulk endpoint indices (OUT, IN), for resetting their toggles.
-    eps: [(usize, usize); SESSIONS],
+    eps: [(usize, usize); INTERFACES],
 }
 
 impl Handler for DeviceHandler {
@@ -124,7 +133,7 @@ pub async fn usb_task(
     probe: &'static Mutex<NoopRawMutex, Probe>,
 ) -> ! {
     // One max-size packet per OUT endpoint: EP0 plus each interface's bulk OUT.
-    const EP_OUT_BUF_LEN: usize = (SESSIONS + 1) * BULK_MPS as usize;
+    const EP_OUT_BUF_LEN: usize = (INTERFACES + 1) * BULK_MPS as usize;
     static EP_OUT_BUF: StaticCell<[u8; EP_OUT_BUF_LEN]> = StaticCell::new();
     static CONFIG_DESC: StaticCell<[u8; 256]> = StaticCell::new();
     static BOS_DESC: StaticCell<[u8; 256]> = StaticCell::new();
@@ -151,7 +160,7 @@ pub async fn usb_task(
         CONTROL_BUF.init([0; 64]),
     );
 
-    let ifaces: [Iface<'static, asynch::Driver<'static>>; SESSIONS] =
+    let ifaces: [Iface<'static, asynch::Driver<'static>>; INTERFACES] =
         core::array::from_fn(|_| add_interface(&mut builder));
 
     let device_handler = DEVICE_HANDLER.init(DeviceHandler {

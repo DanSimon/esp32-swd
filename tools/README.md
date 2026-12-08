@@ -63,9 +63,11 @@ with probe.use_port(2) as selector:  # port 2 is ready, and kept for the block
 ```
 
 `PROBE_RS_PROBE` does the same as passing `--probe` to every probe-rs call. The same code works
-on every build: on one with a single interface, `use_port` selects the port and yields the
-probe's selector; on a `multiprobe` build, where each port is its own CMSIS-DAP interface, it
-selects nothing and yields that port's selector.
+on every build: `use_port` routes a CMSIS-DAP interface to the port, keeps it there for the
+block and yields that interface's selector. With a single interface it selects the port; with
+several it takes the interface already on the port, or moves a free one there. A selector names
+an interface, not a board, so use it only inside the block (see
+[docs/multiport.md](https://github.com/DanSimon/esp32-swd/blob/master/docs/multiport.md#selectors)).
 
 ```python
 list_probes()                # probes in CMSIS-DAP mode, even with a debugger attached
@@ -74,14 +76,16 @@ find_probe(serial=None)      # raises ProbeNotFound or AmbiguousProbe
 
 probe.serial                 # "F412FAE043A8"
 probe.usb_path               # "6-2.1"
-probe.interfaces             # CMSIS-DAP interfaces: one per port on multiprobe, else 1
-probe.multiprobe             # True on a multiprobe build
-probe.selector               # "1209:0001:F412FAE043A8", for probe-rs (port 0's on multiprobe)
-probe.port_selector(2)       # "1209:0001-2:F412FAE043A8" on multiprobe, else probe.selector
+probe.interfaces             # CMSIS-DAP interfaces, each routed to one port
+probe.multi_interface        # True with more than one
+probe.selector               # "1209:0001:F412FAE043A8", for probe-rs (interface 0's with several)
+probe.interface_selector(1)  # "1209:0001-1:F412FAE043A8" with several, else probe.selector
+probe.port_selector(2)       # the selector of the interface on port 2 now; NotRouted if none is
 
-probe.status(port=None)      # firmware version, features, ports, the target on a port
-probe.ports()                # PortInfo(count, selected)
-probe.select_port(2)         # NoPortSwitching on multiprobe
+probe.status(port=None)      # firmware version, features, ports, routes, the target on a port
+probe.ports()                # PortInfo(count, selected, interfaces, interface, routes)
+probe.routes()               # (0, 3): interface 0 on port 0, interface 1 on port 3
+probe.select_port(2, interface=0)  # PortHeld if another interface is on port 2
 probe.use_port(2, timeout=60)  # context manager, yields the selector for port 2
 probe.wait_for_target(port=None)  # waits for a board to answer, returns its DPIDR
 probe.polling()              # [True, False, ...]: whether each port is polled
@@ -91,10 +95,15 @@ probe.current()              # the current monitor's latest CurrentReading
 probe.sample_current(samples=20, interval=0.0, timeout=3.0)  # CurrentStats over 20 readings
 ```
 
-`status` and `wait_for_target` take the port to ask about. On a `multiprobe` probe each port
-answers through its own interface; `status()` asks any free one, and `wait_for_target()` means
-port 0. On a single-interface probe only the selected port's target is known, so any other port
-raises `InvalidPort`.
+`status` and `wait_for_target` take the port to ask about, and ask through the interface on
+it; a port no interface is on raises `NotRouted` (a kind of `InvalidPort`), since nothing knows
+its target. `status()` asks any free interface, and `wait_for_target()` means interface 0's
+port.
+
+`select_port(port, interface=0)` moves an interface, ending its debug session; the port it
+already has changes nothing. It raises `PortHeld`, naming the interface on the port
+(`holder`), when another one is, and `NoPortSwitching` on a probe with one interface per port,
+where nothing moves and each port's selector is fixed.
 
 `Status.target` is `PRESENT`, `ABSENT` or `UNKNOWN`, as described under
 [`DAP_Vendor3`](https://github.com/DanSimon/esp32-swd/blob/master/docs/vendor-commands.md#dap_vendor3-0x83-probe-status). `ABSENT` doesn't prove
@@ -115,9 +124,12 @@ Both calls go through any free interface and take no lock, so they work while a 
 port. `set_polling` raises `InvalidPort` past the last port. On firmware from before the command
 they raise `FirmwareTooOld`, and `status` takes polling to be on exactly when the build has `poll`.
 
-The build bits say which kind of probe it is: `Status.multiport_lines` means it switches between
-ports (lines mode), and `Status.multiprobe` means one interface per port, each fixed to its board;
-with neither, it has one port. `Status.port_leds` means it has a status LED per port.
+The build bits say which kind of probe it is: `Status.port_switching` means it has more ports
+than interfaces, so an interface can move, and `Status.multi_interface` that it has more than
+one interface; with neither, it has one port. `Status.interfaces` and `Status.routes` give the
+interface count and each interface's port. `Status.multiport_lines` and `Status.multiprobe`,
+and `Probe.multiprobe`, are deprecated aliases of `port_switching` and `multi_interface`, kept
+for one release. `Status.port_leds` means it has a status LED per port.
 
 Every error derives from `SwdProbeError`.
 
@@ -141,36 +153,39 @@ no reading, at the start or partway through (`built_in` tells the two cases apar
 be up to 0.3 s old, so wait that long after changing what the target does.
 
 Both claim the interface only for each read. On a single-interface probe they can't read while a
-debugger holds it (`ProbeBusy`): halt or detach, release the interface, then read. A `multiprobe`
-probe answers on any free interface, with the same probe-wide reading.
+debugger holds it (`ProbeBusy`): halt or detach, release the interface, then read. A probe with
+several interfaces answers on any free one, with the same probe-wide reading.
 
 ### Sharing a probe
 
-On a single-interface probe, port selection is global, so a second process could switch ports
-between your select and your `probe-rs` call, and you'd flash the wrong board. To prevent that,
-the library keeps advisory locks in `$XDG_RUNTIME_DIR/swdprobe/`, one per probe and, on a
-`multiprobe` probe, one per port:
+Where an interface can move, a second process could move it between your select and your
+`probe-rs` call, and you'd flash the wrong board. To prevent that, the library keeps advisory
+locks in `$XDG_RUNTIME_DIR/swdprobe/`: one per probe on a single-interface probe; with several
+interfaces, one per interface and one per port:
 
-- `use_port` holds the probe's lock for its block, or on a `multiprobe` probe only that port's,
-  so other ports stay free; it waits up to `timeout` seconds for it
-- `select_port` takes the probe's lock briefly, and `enter_bootloader` takes it and, on a
-  `multiprobe` probe, every port's lock, since the reboot ends every port's session; both raise
-  `PortInUse` if a lock is held
-- `status`, `ports`, `polling`, `set_polling`, `wait_for_target`, `current`, `sample_current`
-  and `list_probes` don't need one
+- `use_port` holds the probe's lock for its block, or with several interfaces the port's lock
+  and the lock of the interface on it, so other ports and interfaces stay free. Moving an
+  interface also takes, for the move, the lock of the port it leaves, so a holder of that port
+  keeps its board. It waits up to `timeout` seconds, and raises `PortInUse` if the port, or
+  every interface that could reach it, stays taken
+- `select_port` takes the same locks briefly, and `enter_bootloader` takes every lock, since
+  the reboot ends every session; both raise `PortInUse` if a lock is held
+- `status`, `ports`, `routes`, `polling`, `set_polling`, `wait_for_target`, `current`,
+  `sample_current` and `list_probes` don't need one
 
-The locks only protect callers that use them. A bare `probe-rs` run or a press of the port
-button still gets through. A call that needs a USB interface while something else holds it, such
-as a running probe-rs, raises `ProbeBusy`; on a `multiprobe` probe that's only when it needs a
-particular port's interface, or every interface is held.
+The locks are taken without blocking and retried, so no order of taking them can deadlock. They
+only protect callers that use them. A bare `probe-rs` run or a press of the port button still
+gets through. A call that needs a USB interface while something else holds it, such as a running
+probe-rs, raises `ProbeBusy`; with several interfaces that's only when it needs a particular
+port's interface, or every interface is held.
 
 ## CLI
 
 ```bash
 swdprobe list [--json]      # both modes, with each probe's interface count
-swdprobe info [--json]      # firmware, features, ports, polling, target (per port on multiprobe)
+swdprobe info [--json]      # firmware, features, ports, routes, polling, targets
 swdprobe poll [on|off] [--port N] [--json]  # which ports are polled; switch every port, or one
-swdprobe select PORT        # drops any debug session on the old port; not on multiprobe
+swdprobe select PORT [--interface N]  # moves interface N (0) there, dropping its debug session
 swdprobe current [--samples N] [--interval S] [--json]  # current monitor, averaged over N
 swdprobe bootloader         # prints the serial port to pass to espflash
 ```
@@ -189,22 +204,26 @@ target    present, DPIDR 0x2BA01477
 probe-rs  1209:0001:F412FAE043A8
 ```
 
-A `multiprobe` probe lists each port's selector and target instead, or `in use` while another
-client such as probe-rs holds that port's interface. Its JSON has a `ports` list in place of the
-top-level `selected_port`, `target` and `dpidr`. Both have a `polling` list, one entry per port.
+A probe with several interfaces lists the routes, then each interface's selector, port and
+target instead, or `in use` while another client such as probe-rs holds that interface. Its JSON
+has a `ports` list, one entry per interface (`interface`, `port`, `selector`, `in_use`, `target`,
+`dpidr`), in place of the top-level `selected_port`, `target` and `dpidr`. Both have `interfaces`,
+`routes`, and a `polling` list, one entry per port.
 
 ```console
 $ swdprobe info
-serial    F412FAE043A8
-firmware  0.3.0
-features  poll, multiprobe, neopixel, port-leds
-ports     4, one interface each
-polling   on for ports 0, 1, 2, off for port 3
-port 0    1209:0001-0:F412FAE043A8  present, DPIDR 0x2BA01477
-port 1    1209:0001-1:F412FAE043A8  in use
-port 2    1209:0001-2:F412FAE043A8  present, DPIDR 0x6BA02477
-port 3    1209:0001-3:F412FAE043A8  unknown (polling off)
+serial       F412FAE043A8
+firmware     0.3.0
+features     poll, port-switching, multi-interface, neopixel, port-leds
+ports        4
+interfaces   2 (0 → port 0, 1 → port 3)
+polling      on for ports 0, 1, 2, off for port 3
+interface 0  1209:0001-0:F412FAE043A8  port 0: present, DPIDR 0x2BA01477
+interface 1  1209:0001-1:F412FAE043A8  port 3: unknown (polling off)
 ```
+
+The `features` line names the `DAP_Vendor3` bits: `port-switching` with more ports than
+interfaces, `multi-interface` with more than one interface.
 
 `poll` prints one line per port, such as `port 3  off`, or with `--json` a list of booleans. With
 `on` or `off` it switches every port, or the one `--port` names, and prints the result:

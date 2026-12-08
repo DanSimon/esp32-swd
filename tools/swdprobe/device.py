@@ -38,8 +38,8 @@ UPDATE_PID = 0x1001
 # Other test devices share 1209:0001, so a probe is also matched on its manufacturer string.
 MANUFACTURER = "esp32-swd"
 
-# The CMSIS-DAP v2 bulk interfaces: interface n has endpoints n+1 OUT and 0x81+n IN. Only a
-# `multiprobe` build has more than interface 0, one per target port.
+# The CMSIS-DAP v2 bulk interfaces: interface n has endpoints n+1 OUT and 0x81+n IN. A
+# `multiport` build can have up to 4, each routed to one target port.
 EP_OUT = 0x01
 EP_IN = 0x81
 INTERFACE = 0
@@ -119,8 +119,8 @@ def _interface_count(dev: Any) -> int:
 
 @dataclass(frozen=True)
 class ProbeDevice:
-    """A probe on the bus, as its descriptors describe it. `interfaces` is one per port on a
-    `multiprobe` build, else 1."""
+    """A probe on the bus, as its descriptors describe it: `interfaces` is how many CMSIS-DAP
+    interfaces it has."""
 
     serial: str
     usb_path: str
@@ -282,9 +282,9 @@ class Session:
 
     def _recover(self) -> None:
         """Recover from a timed-out request. A one-interface probe gets a bus reset, the only
-        fix for firmware whose toggles a repeat SET_CONFIGURATION desynced. A `multiprobe` probe
-        always resets its toggles, and a bus reset would end every other interface's session,
-        so it only resyncs this interface."""
+        fix for firmware whose toggles a repeat SET_CONFIGURATION desynced. Firmware with several
+        interfaces always resets its toggles, and a bus reset would end every other interface's
+        session, so a probe with several only resyncs this interface."""
         if _interface_count(self.dev) > 1:
             self._resync()
         else:
