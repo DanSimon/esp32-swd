@@ -2,7 +2,7 @@
 
 [project]
 name = "swdprobe"
-version = "0.3.0"
+version = "0.4.0"
 description = "Host-side library and CLI for managing esp32-swd CMSIS-DAP probes"
 readme = "README.md"
 license = "MIT OR Apache-2.0"

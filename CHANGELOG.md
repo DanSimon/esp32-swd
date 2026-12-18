@@ -8,6 +8,8 @@ share one version.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-18
+
 ### Added
 
 - `DAP_SWJ_Clock` sets the SWD clock, so `probe-rs --speed` (and OpenOCD's
@@ -72,5 +74,6 @@ share one version.
 
 First public release.
 
-[Unreleased]: https://github.com/DanSimon/esp32-swd/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/DanSimon/esp32-swd/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/DanSimon/esp32-swd/releases/tag/v0.4.0
 [0.3.0]: https://github.com/DanSimon/esp32-swd/releases/tag/v0.3.0
