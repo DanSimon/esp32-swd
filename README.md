@@ -35,21 +35,22 @@ This is a hobby project: expect rough edges.
 
 | Target | single-port | `multiport-lines` | `matrix` | `multiprobe` |
 |--------|-------------|-------------------|----------|--------------|
-| nRF54L15 | tested | tested | tested | tested |
-| nRF52833 | | tested | tested | tested |
-| nRF52840 | by hand | tested | | tested |
+| nRF54L15 | earlier | tested | tested | tested |
+| nRF52833 | tested | tested | tested | tested |
+| nRF52840 | by hand | tested | tested | tested |
 | nRF52810, nRF52832 | by hand | | | |
-| RP2040 (SWD multidrop) | by hand | tested | tested | tested |
-| STM32G030 | tested | | | |
+| RP2040 (SWD multidrop) | by hand | earlier | earlier | earlier |
+| STM32G030 | earlier | tested | tested | tested |
 
 The multiport columns are the hardware suite's rigs, `multiport` builds with one interface,
 two interfaces over four ports, and one interface per port.
 
 - **tested:** the [hardware-test suite](hwtests/README.md) passes on it, on firmware
-  0.3.0, or for the RP2040 and `matrix` on the unreleased changes. That covers attach, DP
-  and memory reads, reset and **flash programming**: each run erases every board (the
-  RP2040 only where the image goes), downloads a 4 KiB image with verify, and reads it
-  back word for word.
+  0.4.0. That covers attach, DP and memory reads, reset and **flash programming**: each
+  run erases every board (the RP2040 only where the image goes), downloads a 4 KiB image
+  with verify, and reads it back word for word.
+- **earlier:** the suite passed on it on firmware 0.3.0, or for the RP2040 on a build
+  between 0.3.0 and 0.4.0, and hasn't run on it since.
 - **by hand:** checked manually with probe-rs on an earlier firmware (attach, flash, and for
   the RP2040 multidrop enumeration of both cores); not covered by the suite.
 - The current monitor is tested with an INA228 only. nRESET handling is tested on a pad
