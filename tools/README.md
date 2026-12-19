@@ -196,7 +196,7 @@ With several probes plugged in, pick one with `swdprobe --serial F412FAE043A8 ..
 ```console
 $ swdprobe info
 serial    F412FAE043A8
-firmware  0.3.0
+firmware  0.4.0
 features  poll, neopixel, current-monitor
 ports     3 (port 2 selected)
 polling   on
@@ -213,7 +213,7 @@ has a `ports` list, one entry per interface (`interface`, `port`, `selector`, `i
 ```console
 $ swdprobe info
 serial       F412FAE043A8
-firmware     0.3.0
+firmware     0.4.0
 features     poll, port-switching, multi-interface, neopixel, port-leds
 ports        4
 interfaces   2 (0 → port 0, 1 → port 3)

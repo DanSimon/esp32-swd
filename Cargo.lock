@@ -100,7 +100,7 @@ dependencies = [
 
 [[package]]
 name = "current-monitor"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "embassy-embedded-hal",
  "embassy-sync 0.7.2",
@@ -825,7 +825,7 @@ dependencies = [
 
 [[package]]
 name = "esp32-swd"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "critical-section",
  "embassy-executor",
@@ -843,7 +843,7 @@ dependencies = [
 
 [[package]]
 name = "esp32-swd-bin"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "current-monitor",
  "embassy-executor",
