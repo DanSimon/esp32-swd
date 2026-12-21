@@ -1,5 +1,6 @@
 # cargo-deny policy for the firmware's dependency tree: permissive licenses only, crates.io
-# only, and no known security advisories. CI runs `cargo deny check`.
+# and boardspec's git repository only, and no known security advisories. CI runs
+# `cargo deny check`.
 
 [graph]
 # The only target the firmware builds for; every feature, so no optional dependency is missed.
@@ -51,3 +52,5 @@ allow-wildcard-paths = true
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+# boardspec, a build dependency of `lib`, is released as git tags only.
+allow-git = ["https://github.com/DanSimon/embedded-tools"]

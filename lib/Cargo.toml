@@ -11,21 +11,13 @@ keywords.workspace     = true
 categories.workspace   = true
 publish      = false
 
+# The board's parts and wiring come from its spec (boards/README.md), not from features.
 [features]
-default = ["neopixel", "poll"]
-# WS2812/Neopixel status LED. Disable for boards without one.
-neopixel = ["dep:esp-hal-smartled", "dep:smart-leds"]
+default = ["poll"]
 # Poll every port for a target from boot, for the status LED. Without it polling starts
 # off, so the probe touches the wire only when a host asks; hosts switch it per port
 # either way (`DAP_Vendor5`). See docs/building.md#feature-flags.
 poll = []
-# Several target boards, one row of pins each (`PORTS` in config.rs), reached through
-# `ESP32_SWD_INTERFACES` CMSIS-DAP v2 USB interfaces, each routed to one port. See
-# docs/multiport.md.
-multiport = []
-# The binary runs the current monitor (the `current-monitor` crate): keep its latest
-# reading for `DAP_Vendor4` (`monitor.rs`) and set the `DAP_Vendor3` feature bit.
-current-monitor = []
 test-pins = []
 test-swd = ["dep:esp-println"]
 
@@ -38,9 +30,9 @@ embassy-sync     = { version = "0.6" }
 embassy-futures  = { version = "0.1" }
 embassy-usb      = { version = "0.6" }
 
-# Neopixel via RMT (enabled by the `neopixel` feature)
-esp-hal-smartled = { version = "0.17", optional = true }
-smart-leds       = { version = "0.4", optional = true }
+# WS2812 LEDs via RMT, for a board whose spec has them
+esp-hal-smartled = { version = "0.17" }
+smart-leds       = { version = "0.4" }
 
 # Logging via USB-JTAG serial (only needed for test-swd feature)
 esp-println      = { version = "0.16.1", features = ["esp32s3"], optional = true }
@@ -49,3 +41,6 @@ esp-println      = { version = "0.16.1", features = ["esp32s3"], optional = true
 heapless         = { version = "0.8" }
 static_cell      = { version = "2" }
 critical-section = { version = "1" }
+
+[build-dependencies]
+boardspec = { git = "https://github.com/DanSimon/embedded-tools", tag = "v0.2.0", default-features = false }

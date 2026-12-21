@@ -1,0 +1,9 @@
+# One target port on the default wiring (docs/hardware.md#pins), without nRESET: a board
+# adds port.0.nreset if it brings one out.
+chip:
+  model: esp32s3
+port:
+  0:
+    swclk: GPIO6
+    swdio: GPIO5
+    swdio_sense: GPIO3

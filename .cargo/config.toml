@@ -11,6 +11,10 @@ target = "xtensa-esp32s3-none-elf"
 [env]
 # Embassy executor task arena, in bytes.
 EMBASSY_EXECUTOR_TASK_ARENA_SIZE = "65536"
+# The board spec to build for, from boards/ (see boards/README.md). Forced, so a
+# `BOARDSPEC_DIR` the shell exports for another project can't point the build elsewhere.
+BOARDSPEC_DIR = { value = "boards", relative = true, force = true }
+BOARDSPEC_BOARD = "generic"
 
 [unstable]
 build-std = ["core"]

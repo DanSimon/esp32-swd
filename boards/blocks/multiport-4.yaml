@@ -1,0 +1,23 @@
+# Four target ports, each with its own SWCLK and with SWDIO and its sense on one pad, no
+# nRESET or enable pins (docs/multiport.md#the-port-table). Ports 2 and 3 use GPIO8 and
+# GPIO9, the default current-monitor I2C pins, so a board on this table can't add a
+# current monitor there.
+chip:
+  model: esp32s3
+port:
+  0:
+    swclk: GPIO2
+    swdio: GPIO3
+    swdio_sense: GPIO3
+  1:
+    swclk: GPIO1
+    swdio: GPIO5
+    swdio_sense: GPIO5
+  2:
+    swclk: GPIO8
+    swdio: GPIO9
+    swdio_sense: GPIO9
+  3:
+    swclk: GPIO10
+    swdio: GPIO11
+    swdio_sense: GPIO11

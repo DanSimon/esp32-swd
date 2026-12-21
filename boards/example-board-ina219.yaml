@@ -1,0 +1,5 @@
+extends: example-board
+board:
+  description: The example board with an INA219 in place of the INA228
+current_monitor:
+  model: ina219

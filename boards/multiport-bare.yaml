@@ -1,0 +1,3 @@
+extends: blocks/multiport-4
+board:
+  description: Four target ports, with no LEDs and no port button
