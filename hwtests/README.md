@@ -56,8 +56,8 @@ uv run pytest --testbins -m testbins  # the testbins alone (not recorded)
   `esp32-swd=dut`, and never one marked manual. `probectl probe list` shows the probes,
   their labels and the board on each port; after moving boards, `probectl scan` brings the
   inventory up to date.
-- Rigs are probe **builds**: `single-port`, and three shapes of the `multiport` build (see
-  [docs/multiport.md](../docs/multiport.md)): `multiport-lines` (one CMSIS-DAP interface),
+- Rigs are probe **builds**: `single-port`, and three shapes of a multiport board's build
+  (see [docs/multiport.md](../docs/multiport.md)): `multiport-lines` (one CMSIS-DAP interface),
   `multiprobe` (one interface per port) and `matrix` (several interfaces, more ports). Each
   is one `dut` probe running that build plus every board on its ports. A rig finds its
   probe by asking each `dut` probe on USB for its `DAP_Vendor3` port-mode bits (bit 3 alone
@@ -66,7 +66,7 @@ uv run pytest --testbins -m testbins  # the testbins alone (not recorded)
   an error.
 - A rig only considers probes whose inventory port count fits its build: one port for
   `single-port`, more for the others, so it never leases a probe wired for another build.
-  The three `multiport` shapes share one wiring, so one probe serves any of them, by the
+  The three multiport shapes share one wiring, so one probe serves any of them, by the
   interface count it's built with (`ESP32_SWD_INTERFACES`): 1, the port count, or in
   between.
 - A probe someone else holds a lease on isn't asked. If that leaves a rig with no probe
@@ -174,11 +174,11 @@ at all.
   port reset, `DAP_Connect` and a move to another port and back, held through probe-rs's attach
   commands after `DAP_Connect`, and read back by `DAP_SWJ_Pins`. It needs a port with an
   nRESET pad with a pull-up (the board's or a resistor), and skips ports whose
-  `DAP_ResetTarget` answers Execute = 0, as every port of the default multiport table does.
+  `DAP_ResetTarget` answers Execute = 0, as every port of the `multiport` spec's table does.
   It replays probe-rs's connect-under-reset commands rather than running probe-rs, which
   waits for the core to halt on a reset vector catch: that needs nRESET wired to the board.
-  To run it, give a port with a pull-up on a spare pad `nreset: Some(<pad>)` in a local
-  build and run `-m nreset`; the rest of the suite expects Execute = 1 to reset a real
+  To run it, build from a board spec that gives a port with a pull-up on a spare pad its
+  `port.N.nreset` and run `-m nreset`; the rest of the suite expects Execute = 1 to reset a real
   board.
 - **`test_reads.py`**: on each port, DP and memory reads (single and block), request
   lengths across USB packet boundaries, short sessions racing the poll task, and
@@ -235,8 +235,8 @@ at all.
   `probe-rs download` of the suite's image is timed at 1 MHz, 2 MHz and the fastest speed
   passed. It fails only if 2 MHz, the default, fails.
 - **`test_current.py`**: `DAP_Vendor4` on every build (no monitor exactly when
-  `DAP_Vendor3` bit 1 is clear); on a probe whose monitor is reading (a build with an INA
-  chip feature), that readings are fresh and plausible and that port 0's board draws a
+  `DAP_Vendor3` bit 1 is clear); on a probe whose monitor is reading (a board spec with a
+  `current_monitor`), that readings are fresh and plausible and that port 0's board draws a
   different current halted than running (`C_DEBUGEN` set for both). Its 0.1 mA margin is
   about half the gap on an nRF54L15 board: 2.989 mA running, 2.792 mA halted, each with a
   standard deviation under 0.005 mA over 20 readings.

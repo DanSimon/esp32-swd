@@ -1,0 +1,9 @@
+extends: blocks/multiport-4
+include: blocks/status-led
+board:
+  description: Four target ports with a WS2812 status LED, a per-port WS2812 strip on GPIO12 and a port button on GPIO13
+port_leds:
+  model: ws2812
+  data_pin: GPIO12
+port_button:
+  pin: GPIO13

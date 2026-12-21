@@ -1,24 +1,24 @@
-//! Probe status LEDs: the onboard Neopixel and, on multiport builds, a WS2812 strip with
-//! one LED per port. The state API (`ProbeState`, `set_state`, `note_transfer`) is in
-//! every build, so callers needn't check for the LED; the rendering (`led_task`,
-//! `bootloader_blink`) needs the `neopixel` feature.
+//! Probe status LEDs: the onboard Neopixel and, on a multiport board that has one, a
+//! WS2812 strip with one LED per port. The state API (`ProbeState`, `set_state`,
+//! `note_transfer`) is in every build, so callers needn't check for the LED; the rendering
+//! (`led_task`, `bootloader_blink`) is built for a board with a status LED (`spec_led`).
 
 use core::cell::RefCell;
 
 use critical_section::Mutex;
 
-#[cfg(feature = "neopixel")]
+#[cfg(spec_led)]
 use embassy_time::{Duration, Ticker, Timer};
-#[cfg(feature = "neopixel")]
+#[cfg(spec_led)]
 use esp_hal::{
     gpio::AnyPin,
     peripherals,
     rmt::{PulseCode, Rmt},
     time::Rate,
 };
-#[cfg(feature = "neopixel")]
+#[cfg(spec_led)]
 use esp_hal_smartled::{SmartLedsAdapter, buffer_size};
-#[cfg(feature = "neopixel")]
+#[cfg(spec_led)]
 use smart_leds::{RGB8, SmartLedsWrite};
 
 /// What one port's LED shows.
@@ -38,12 +38,9 @@ pub enum ProbeState {
 /// them all at once.
 pub const SLOTS: usize = crate::config::PORT_COUNT;
 
-/// The per-port strip's data pin, if this build drives one.
-#[cfg(all(feature = "neopixel", feature = "multiport"))]
+/// The per-port strip's data pin, if the board has one. The schema allows a strip only
+/// beside the status LED, whose driver it shares.
 const STRIP_PIN: Option<u8> = crate::config::PIN_PORT_LEDS;
-/// The per-port strip's data pin: none without both `neopixel` and a multiport mode.
-#[cfg(not(all(feature = "neopixel", feature = "multiport")))]
-const STRIP_PIN: Option<u8> = None;
 
 /// Whether this build drives a per-port LED strip (`DAP_Vendor3` bit 5).
 pub const HAS_STRIP: bool = STRIP_PIN.is_some();
@@ -83,15 +80,15 @@ static SLOTS_STATE: Mutex<RefCell<Slots>> = Mutex::new(RefCell::new(Slots::new()
 /// enough: host traffic re-arms the latch far faster than it decays.
 const TRANSFER_LATCH_TICKS: u8 = 1;
 
-#[cfg(feature = "neopixel")]
+#[cfg(spec_led)]
 const WHITE: RGB8 = RGB8 { r: 6, g: 6, b: 6 };
-#[cfg(feature = "neopixel")]
+#[cfg(spec_led)]
 const GREEN: RGB8 = RGB8 { r: 0, g: 16, b: 0 };
-#[cfg(feature = "neopixel")]
+#[cfg(spec_led)]
 const RED: RGB8 = RGB8 { r: 16, g: 0, b: 0 };
-#[cfg(feature = "neopixel")]
+#[cfg(spec_led)]
 const PURPLE: RGB8 = RGB8 { r: 16, g: 0, b: 16 };
-#[cfg(feature = "neopixel")]
+#[cfg(spec_led)]
 const OFF: RGB8 = RGB8 { r: 0, g: 0, b: 0 };
 
 /// Sets `port`'s state. Anything but `Connected` also stops its transfer blink.
@@ -113,22 +110,26 @@ pub fn note_transfer(port: usize) {
     });
 }
 
+/// The status LED's data pin; `spec_led` builds have one.
+#[cfg(spec_led)]
+const ONBOARD_PIN: u8 = crate::config::PIN_NEOPIXEL.expect("the spec has led.data_pin");
+
 /// RMT buffer for the onboard LED.
-#[cfg(feature = "neopixel")]
+#[cfg(spec_led)]
 const ONBOARD_BUF: usize = buffer_size(1);
 /// RMT buffer for the per-port strip.
-#[cfg(feature = "neopixel")]
+#[cfg(spec_led)]
 const STRIP_BUF: usize = buffer_size(SLOTS);
 
 /// The LED outputs: the onboard Neopixel on RMT channel 0 and, when built in, the
 /// per-port strip on channel 1.
-#[cfg(feature = "neopixel")]
+#[cfg(spec_led)]
 struct Leds<'a> {
     onboard: SmartLedsAdapter<'a, ONBOARD_BUF>,
     strip: Option<SmartLedsAdapter<'a, STRIP_BUF>>,
 }
 
-#[cfg(feature = "neopixel")]
+#[cfg(spec_led)]
 impl<'a> Leds<'a> {
     fn new(
         rmt: peripherals::RMT<'static>,
@@ -139,7 +140,7 @@ impl<'a> Leds<'a> {
         // SAFETY: `pins.rs`'s compile checks keep `PIN_NEOPIXEL` off the port table and
         // every other pin the probe uses, and only one `Leds` exists at a time (update
         // mode and the probe never both run), so nothing else holds it.
-        let pin = unsafe { AnyPin::steal(crate::config::PIN_NEOPIXEL) };
+        let pin = unsafe { AnyPin::steal(ONBOARD_PIN) };
         let onboard = SmartLedsAdapter::new(rmt.channel0, pin, onboard_buf);
         let strip = STRIP_PIN.map(|n| {
             // SAFETY: `pins.rs`'s compile checks keep `PIN_PORT_LEDS` off the port
@@ -161,7 +162,7 @@ impl<'a> Leds<'a> {
 
 /// Returns the color for `state`, advancing `blink_on`, the LED's blink phase. A blink
 /// starts from "on" each time transfers start.
-#[cfg(feature = "neopixel")]
+#[cfg(spec_led)]
 fn color(state: ProbeState, latched: bool, blink_on: &mut bool) -> RGB8 {
     if state == ProbeState::Connected && latched {
         *blink_on = !*blink_on;
@@ -177,7 +178,7 @@ fn color(state: ProbeState, latched: bool, blink_on: &mut bool) -> RGB8 {
 
 /// Renders the probe status to the LEDs every 50 ms, forever. Each strip LED shows its
 /// port, and the onboard LED sums them up (see docs/multiport.md#per-port-leds).
-#[cfg(feature = "neopixel")]
+#[cfg(spec_led)]
 pub async fn led_task(rmt: peripherals::RMT<'static>) {
     let mut onboard_buf = [PulseCode::end_marker(); ONBOARD_BUF];
     let mut strip_buf = [PulseCode::end_marker(); STRIP_BUF];
@@ -214,7 +215,7 @@ pub async fn led_task(rmt: peripherals::RMT<'static>) {
 }
 
 /// Blinks every LED purple, forever, while the probe is in update mode.
-#[cfg(feature = "neopixel")]
+#[cfg(spec_led)]
 pub async fn bootloader_blink(rmt: peripherals::RMT<'static>) -> ! {
     let mut onboard_buf = [PulseCode::end_marker(); ONBOARD_BUF];
     let mut strip_buf = [PulseCode::end_marker(); STRIP_BUF];

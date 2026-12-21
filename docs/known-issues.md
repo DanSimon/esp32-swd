@@ -45,7 +45,7 @@ fixes for common set-up problems are in [troubleshooting.md](troubleshooting.md)
   poll wakes and selects core 0 first, and a cold `probe-rs info` works. With polling off
   it hasn't been checked on the current firmware.
 - **nRESET is open-drain**, on the assumption that the target pulls its own reset line up
-  (near-universal). A port with `nreset: None` has no reset line, so this doesn't apply to
+  (near-universal). A port without `nreset` in its board spec has no reset line, so this doesn't apply to
   it. Push-pull would back-power an unpowered target through that pin and short the ESP32
   output whenever a reset button ties the net to GND (see
   [hardware.md](hardware.md#nreset)).

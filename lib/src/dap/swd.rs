@@ -8,7 +8,7 @@
 // docs/swd-driver.md; read it before changing any burst here.
 
 use esp_hal::Blocking;
-#[cfg(all(probe, feature = "multiport"))]
+#[cfg(all(probe, multiport))]
 use esp_hal::gpio::OutputSignal;
 use esp_hal::gpio::{AnyPin, DriveMode, Flex, InputConfig, OutputConfig};
 use esp_hal::peripherals::SPI2;
@@ -511,14 +511,14 @@ impl SwdDriver {
         }
     }
 
-    #[cfg(all(probe, feature = "multiport"))]
+    #[cfg(all(probe, multiport))]
     /// Gives the driver `nreset` as the routed port's reset line, returning the one it
     /// had. The pads stay as they are, so a held reset stays held.
     pub fn swap_nreset(&mut self, nreset: Option<Flex<'static>>) -> Option<Flex<'static>> {
         core::mem::replace(&mut self.nreset, nreset)
     }
 
-    #[cfg(all(probe, feature = "multiport"))]
+    #[cfg(all(probe, multiport))]
     /// Releases every pad of `from` that `to` doesn't have in the same role, as the first
     /// half of a port switch; a moving SWCLK stays driven low (`switch_swclk`). Releasing
     /// all of them before connecting any lets a pad change role between rows.
@@ -543,7 +543,7 @@ impl SwdDriver {
         }
     }
 
-    #[cfg(all(probe, feature = "multiport"))]
+    #[cfg(all(probe, multiport))]
     /// Connects the pads of `to` that `release_lines` freed, completing a port switch.
     pub fn connect_lines(&mut self, from: &crate::config::Port, to: &crate::config::Port) {
         let moves = Moves::new(from, to);
@@ -604,14 +604,14 @@ impl SwdDriver {
 /// Which line groups change between two port rows. SWDIO and its sense pad move
 /// together, since either may be the other's pad. nRESET never moves with more than one
 /// interface, where each port keeps its own (see `swap_nreset`).
-#[cfg(all(probe, feature = "multiport"))]
+#[cfg(all(probe, multiport))]
 struct Moves {
     clock: bool,
     data: bool,
     reset: bool,
 }
 
-#[cfg(all(probe, feature = "multiport"))]
+#[cfg(all(probe, multiport))]
 impl Moves {
     fn new(from: &crate::config::Port, to: &crate::config::Port) -> Self {
         Self {
@@ -625,7 +625,7 @@ impl Moves {
 /// Returns pad `n` to a plain GPIO with output and input off (high-Z). Needs `Flex::new`,
 /// which detaches any peripheral output: while attached, the peripheral controls output
 /// enable, so clearing it alone wouldn't free the pad.
-#[cfg(all(probe, feature = "multiport"))]
+#[cfg(all(probe, multiport))]
 fn release(n: u8) {
     // SAFETY: as in `connect_swclk`.
     let _ = Flex::new(unsafe { AnyPin::steal(n) });
@@ -668,7 +668,7 @@ fn pad_high(n: u8) -> bool {
 /// driven low throughout. Not `Flex::new`: it floats the pad, which a board that pulls
 /// SWCLK up sees as an edge (see docs/multiport.md#wiring). Call only for a pad
 /// `connect_swclk` or `Ports::new` already made an output.
-#[cfg(all(probe, feature = "multiport"))]
+#[cfg(all(probe, multiport))]
 fn switch_swclk(n: u8, signal: OutputSignal) {
     let gpio = esp_hal::peripherals::GPIO::regs();
     let bit = 1 << (n % 32);

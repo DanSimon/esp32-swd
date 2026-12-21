@@ -1,0 +1,15 @@
+# expect: port_leds.model: not allowed
+chip:
+  model: esp32s3
+port:
+  0:
+    swclk: GPIO2
+    swdio: GPIO3
+    swdio_sense: GPIO3
+  1:
+    swclk: GPIO1
+    swdio: GPIO5
+    swdio_sense: GPIO5
+port_leds:
+  model: ws2812
+  data_pin: GPIO12

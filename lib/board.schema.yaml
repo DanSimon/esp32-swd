@@ -1,0 +1,29 @@
+# The board-spec facts the firmware reads, checked by build.rs. boards/README.md says what
+# each one means. Rows of the port table past port.0 are checked by build.rs: a schema
+# can't name every row.
+chip:
+  model: required values esp32s3
+port:
+  0:
+    swclk: required
+    swdio: required
+    swdio_sense: required
+    nreset: optional
+    enable: optional
+  1:
+    swclk: optional
+led:
+  model: required if led values ws2812
+  data_pin: required if led
+# The strip shares the status LED's driver, so it needs one.
+port_leds:
+  model: optional only if port.1 led values ws2812
+  data_pin: required only if port_leds.model
+port_button:
+  pin: optional only if port.1
+current_monitor:
+  model: required if current_monitor values ina219 ina226 ina228
+  scl_pin: required if current_monitor
+  sda_pin: required if current_monitor
+  shunt_ohms: required if current_monitor
+  addr: required if current_monitor

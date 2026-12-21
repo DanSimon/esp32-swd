@@ -1,8 +1,8 @@
-//! Pin assignments and the default SWD clock. Editing a `PORTS` row or a pin constant here
-//! is all a remap needs; `pins.rs` checks the result at build time.
+//! The board's wiring and parts, from its spec (boards/README.md), and the default SWD
+//! clock. `pins.rs` checks the wiring at build time.
 
-/// The SWD pins of one target port, a row of `PORTS`. Putting a port on the wire moves
-/// SPI2 onto its row.
+/// The SWD pins of one target port, a row of `PORTS` (the spec's `port.N`). Putting a
+/// port on the wire moves SPI2 onto its row.
 pub struct Port {
     pub swclk: u8,
     /// Driven open-drain through the 100 Ω series resistor.
@@ -17,25 +17,30 @@ pub struct Port {
     pub enable: Option<u8>,
 }
 
-/// The port table of a single-port build: one row, the default wiring (see
-/// docs/hardware.md#pins).
-#[cfg(not(feature = "multiport"))]
-#[rustfmt::skip]
-pub const PORTS: [Port; 1] = [
-    Port { swclk: 6, swdio: 5, swdio_sense: 3, nreset: Some(7), enable: None },
-];
+/// The chip on a board's current monitor (`current_monitor.model`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum InaModel {
+    Ina219,
+    Ina226,
+    Ina228,
+}
 
-/// The port table of a `multiport` build, for any interface count. It uses GPIO 8 and 9,
-/// the current monitor's I²C, so it builds only without an INA chip. The rules for the
-/// table are in docs/multiport.md#the-port-table.
-#[cfg(feature = "multiport")]
-#[rustfmt::skip]
-pub const PORTS: [Port; 4] = [
-    Port { swclk: 2,  swdio: 3,  swdio_sense: 3,  nreset: None, enable: None },
-    Port { swclk: 1,  swdio: 5,  swdio_sense: 5,  nreset: None, enable: None },
-    Port { swclk: 8,  swdio: 9,  swdio_sense: 9,  nreset: None, enable: None },
-    Port { swclk: 10, swdio: 11, swdio_sense: 11, nreset: None, enable: None },
-];
+/// A board's current monitor: an INA chip and the SSD1306 display on one I²C bus.
+#[derive(Clone, Copy, Debug)]
+pub struct MonitorConfig {
+    pub model: InaModel,
+    /// I²C clock pin.
+    pub scl: u8,
+    /// I²C data pin.
+    pub sda: u8,
+    /// The shunt resistor, in ohms.
+    pub shunt_ohms: f32,
+    /// The INA's 7-bit I²C address.
+    pub addr: u8,
+}
+
+// The port table and the part pins, from the board spec (see build.rs).
+include!(concat!(env!("OUT_DIR"), "/board.rs"));
 
 /// Number of target ports.
 pub const PORT_COUNT: usize = PORTS.len();
@@ -61,8 +66,9 @@ pub const MULTI_INTERFACE: bool = INTERFACES > 1;
 /// interfaces.
 pub const PORT_SWITCHING: bool = PORT_COUNT > INTERFACES;
 
-/// Whether the build has the port button: one interface over several ports.
-pub const HAS_PORT_BUTTON: bool = INTERFACES == 1 && PORT_COUNT > 1;
+/// Whether the build has the port button: one interface over several ports, on a board
+/// with a button.
+pub const HAS_PORT_BUTTON: bool = INTERFACES == 1 && PORT_COUNT > 1 && PIN_PORT_BUTTON.is_some();
 
 /// Parses a decimal interface count, failing the build on anything else.
 const fn parse_count(s: &str) -> usize {
@@ -84,21 +90,6 @@ const fn parse_count(s: &str) -> usize {
     n
 }
 
-/// Data pin of the onboard WS2812 status LED (`neopixel` feature). It differs between
-/// boards: see docs/hardware.md#status-led.
-pub const PIN_NEOPIXEL: u8 = 48;
-/// Data pin of the per-port status LED strip (`multiport` with `neopixel`): a chain
-/// of `PORT_COUNT` WS2812s, LED *n* showing port *n*, nearest the probe first. `None`
-/// builds the probe without one.
-#[cfg(feature = "multiport")]
-pub const PIN_PORT_LEDS: Option<u8> = Some(12);
-/// Momentary switch to GND (internal pull-up) that cycles the one interface to the next
-/// port (`HAS_PORT_BUTTON`).
-pub const PIN_PORT_BUTTON: u8 = 13;
-/// Current-monitor I²C clock and data (`current-monitor` feature), passed to the
-/// monitor by `bin`.
-pub const PIN_I2C_SCL: u8 = 9;
-pub const PIN_I2C_SDA: u8 = 8;
 /// USB D− / D+. Fixed in the chip (the OTG PHY's pads), so editing these moves nothing:
 /// they're here so the pin checks keep everything else off them.
 pub const PIN_USB_DM: u8 = 19;

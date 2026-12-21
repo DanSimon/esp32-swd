@@ -12,23 +12,16 @@ categories.workspace   = true
 publish      = false
 
 [features]
-# The default runs on any ESP32-S3 board: an LED pin with nothing on it is harmless.
-# Features are described in docs/building.md#feature-flags.
-default   = ["neopixel", "poll"]
-neopixel  = ["esp32-swd/neopixel"]
+# Features are described in docs/building.md#feature-flags; the board's parts and wiring
+# come from its spec (boards/README.md).
+default   = ["poll"]
 poll      = ["esp32-swd/poll"]
-# Internal: enabled by an INA chip feature.
-current-monitor = ["dep:current-monitor", "esp32-swd/current-monitor"]
-multiport = ["esp32-swd/multiport"]
 test-pins = ["esp32-swd/test-pins"]
 test-swd  = ["esp32-swd/test-swd"]
-ina219    = ["current-monitor", "current-monitor/ina219"]
-ina226    = ["current-monitor", "current-monitor/ina226"]
-ina228    = ["current-monitor", "current-monitor/ina228"]
 
 [dependencies]
 esp32-swd            = { path = "../lib", default-features = false }
-current-monitor      = { path = "../current-monitor", optional = true, default-features = false }
+current-monitor      = { path = "../current-monitor" }
 esp-hal              = { version = "~1.0", features = ["esp32s3", "unstable"] }
 esp-rtos             = { version = "0.2.0", features = ["embassy", "esp32s3"] }
 esp-bootloader-esp-idf = { version = "0.4.0", features = ["esp32s3"] }

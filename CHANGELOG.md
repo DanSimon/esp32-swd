@@ -8,6 +8,36 @@ share one version.
 
 ## [Unreleased]
 
+### Added
+
+- Board specs: the firmware is built for a YAML board spec from `boards/`, named by
+  `BOARDSPEC_BOARD` (`generic` when unset), which gives the port table and every other pin
+  and says whether the board has a status LED, a per-port LED strip, a port button and a
+  current monitor. A new board is a spec, not a source edit, and a spec that doesn't fit
+  fails the build, naming the fact. The repo ships `generic`, `generic-bare`,
+  `example-board` (with `-ina219` and `-ina226` variants), `multiport` and
+  `multiport-bare`. See [boards/README.md](boards/README.md).
+- The current monitor's chip, I²C pins, shunt resistor and I²C address come from the spec
+  (`current_monitor`).
+
+### Changed
+
+- A multiport board can have no port button: a one-interface build then moves between
+  ports only when a host asks.
+- A board without a status LED can use GPIO 48 in its port table.
+
+### Removed
+
+- **Breaking:** the hardware cargo features. Build for a board spec instead:
+  - default features (`neopixel`): `generic`, the default spec;
+  - `--no-default-features --features poll`: `BOARDSPEC_BOARD=generic-bare`;
+  - `ina219`, `ina226`, `ina228`: a spec with `current_monitor`, such as `example-board`
+    (INA228) or `example-board-ina219` / `example-board-ina226`;
+  - `multiport`: `BOARDSPEC_BOARD=multiport`, or `multiport-bare` without `neopixel`.
+
+  The default features are `poll` alone. The pin constants in `lib/src/config.rs` are
+  generated from the spec, so editing them no longer remaps anything.
+
 ## [0.4.0] - 2026-12-18
 
 ### Added

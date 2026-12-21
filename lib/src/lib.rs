@@ -22,22 +22,21 @@ pub(crate) mod swd_test;
 #[cfg(probe)]
 pub(crate) mod usb;
 
-#[cfg(any(feature = "neopixel", probe))]
+#[cfg(any(spec_led, probe))]
 use embassy_futures::join::join;
-#[cfg(not(feature = "neopixel"))]
+#[cfg(not(spec_led))]
 use embassy_time::{Duration, Timer};
 use esp_hal::peripherals;
 use esp_hal::usb_serial_jtag::UsbSerialJtag;
 
-/// Peripherals `run()` owns. `rmt` drives the status LED; `timg1` is the hang watchdog's.
+/// Peripherals `run()` owns. `rmt` drives the status LED, on a board with one; `timg1` is
+/// the hang watchdog's.
 ///
-/// `run` also takes, by number, the GPIOs `config.rs` assigns it: the `PORTS` table's
-/// pads, `PIN_NEOPIXEL`, `PIN_PORT_LEDS` (multiport builds) and `PIN_PORT_BUTTON`
-/// (`HAS_PORT_BUTTON`). The build checks keep those off one another and off `PIN_I2C_SCL`/`SDA` (the
-/// binary's, for the current monitor); a binary that drives a GPIO of its own must stay
-/// off them too.
+/// `run` also takes, by number, the GPIOs the board's spec gives it: the `PORTS` table's
+/// pads, `PIN_NEOPIXEL`, `PIN_PORT_LEDS` and `PIN_PORT_BUTTON` (`HAS_PORT_BUTTON`). The
+/// build checks keep those off one another and off `CURRENT_MONITOR`'s I²C pins (the
+/// binary's); a binary that drives a GPIO of its own must stay off them too.
 pub struct Peripherals {
-    #[cfg(feature = "neopixel")]
     pub rmt: peripherals::RMT<'static>,
     pub usb0: peripherals::USB0<'static>,
     pub gpio20: peripherals::GPIO20<'static>,
@@ -60,9 +59,9 @@ pub async fn run(p: Peripherals) -> ! {
         bootloader::select_serial_jtag_phy();
         let _jtag = UsbSerialJtag::new(p.usb_device);
 
-        #[cfg(feature = "neopixel")]
+        #[cfg(spec_led)]
         led::bootloader_blink(p.rmt).await;
-        #[cfg(not(feature = "neopixel"))]
+        #[cfg(not(spec_led))]
         loop {
             Timer::after(Duration::from_millis(300)).await;
         }
@@ -71,7 +70,7 @@ pub async fn run(p: Peripherals) -> ! {
     #[cfg(feature = "test-pins")]
     {
         let blink = pin_test::pin_blink_task();
-        #[cfg(feature = "neopixel")]
+        #[cfg(spec_led)]
         let blink = async { join(led::led_task(p.rmt), blink).await.1 };
         blink.await
     }
@@ -80,7 +79,7 @@ pub async fn run(p: Peripherals) -> ! {
         let mut swd = dap::swd::SwdDriver::new(p.spi2);
         swd.connect_port(&config::PORTS[0]);
         let test = swd_test::swd_test_task(swd);
-        #[cfg(feature = "neopixel")]
+        #[cfg(spec_led)]
         let test = async { join(led::led_task(p.rmt), test).await.1 };
         test.await
     }
@@ -102,11 +101,11 @@ pub async fn run(p: Peripherals) -> ! {
 
         // Every task runs forever; each join yields the `!` of the one that says so.
         let usb = usb::usb_task(p.usb0, p.gpio20, p.gpio19, serial, probe);
-        #[cfg(feature = "multiport")]
+        #[cfg(multiport)]
         let usb = async { join(usb, port::port_button_task(probe)).await.0 };
         let usb = async { join(usb, poll::poll_task(probe)).await.0 };
         let usb = async { join(usb, bootloader::feed_watchdog(wdt)).await.0 };
-        #[cfg(feature = "neopixel")]
+        #[cfg(spec_led)]
         let usb = async { join(led::led_task(p.rmt), usb).await.1 };
         usb.await
     }

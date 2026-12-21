@@ -47,6 +47,7 @@ CI runs these on every pull request; run them before you open one:
 . ~/export-esp.sh
 cargo fmt --all --check
 scripts/clippy-features.sh
+scripts/bad-specs.sh
 scripts/rustdoc-features.sh
 cargo rustc --release --locked -p esp32-swd-bin -- -D warnings -D linker-messages
 cargo deny --locked check
@@ -82,13 +83,15 @@ what each check covers.
   [CHANGELOG.md](CHANGELOG.md).
 - The `docs/` page the change affects, in the same pull request. The README is a summary
   and a quickstart; detail goes in `docs/`, one page per subject.
-- A new feature adds its row to `scripts/feature-combos.sh`, unless it refuses to build in
-  some combination on purpose, and its row to the feature table in
-  [docs/building.md](docs/building.md#feature-flags).
+- A new feature adds its row to `scripts/feature-combos.sh` and to the feature table in
+  [docs/building.md](docs/building.md#feature-flags). A new board spec in `boards/` adds
+  its row to `scripts/feature-combos.sh` and to the table in
+  [boards/README.md](boards/README.md); a new fact goes in `lib/board.schema.yaml` and
+  that README's fact table.
 
 ## Conventions
 
-- Every feature combination builds warning-free. There are no blanket
+- Every board spec builds warning-free with every feature. There are no blanket
   `#![allow(dead_code)]` attributes, so an unused item is a real signal.
 - Chip-specific code is fine where a target needs it, kept to the smallest piece that does
   the job: a TARGETSEL the poll tries, a boot block the hardware tests write. The CMSIS-DAP

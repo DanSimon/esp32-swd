@@ -113,7 +113,7 @@ impl Probe {
     pub fn bind(&mut self, i: usize) -> (&mut PortSession, &mut Wire) {
         let session = &mut self.sessions[i];
         let wire = &mut self.wire;
-        #[cfg(feature = "multiport")]
+        #[cfg(multiport)]
         if crate::config::MULTI_INTERFACE {
             crate::port::route(wire, wire.ports.route(i));
         }

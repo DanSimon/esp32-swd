@@ -1,0 +1,6 @@
+extends: blocks/single-port
+board:
+  description: Any ESP32-S3 board with the default wiring and nRESET on GPIO7, and no status LED
+port:
+  0:
+    nreset: GPIO7

@@ -1,13 +1,10 @@
 //! The current monitor's latest reading, published by the binary's monitor task and
-//! reported by `DAP_Vendor4`. Without the `current-monitor` feature the snapshot always
-//! says the build has no monitor.
+//! reported by `DAP_Vendor4`. On a board without a monitor (`config::CURRENT_MONITOR`) the
+//! snapshot always says the build has none.
 
-#[cfg(feature = "current-monitor")]
 use core::cell::RefCell;
 
-#[cfg(feature = "current-monitor")]
 use critical_section::Mutex;
-#[cfg(feature = "current-monitor")]
 use embassy_time::Instant;
 
 /// One reading from the current-sense chip.
@@ -42,13 +39,11 @@ pub struct Snapshot {
 
 /// The stored state: the latest reading and when it was taken, if the chip is
 /// answering, and the count of readings so far.
-#[cfg(feature = "current-monitor")]
 struct State {
     latest: Option<(Reading, Instant)>,
     count: u32,
 }
 
-#[cfg(feature = "current-monitor")]
 static STATE: Mutex<RefCell<State>> = Mutex::new(RefCell::new(State {
     latest: None,
     count: 0,
@@ -56,7 +51,6 @@ static STATE: Mutex<RefCell<State>> = Mutex::new(RefCell::new(State {
 
 /// Records the monitor's latest result: `Some` after a good reading, `None` when the
 /// chip is missing or a read failed, which withdraws the last reading.
-#[cfg(feature = "current-monitor")]
 pub fn publish(reading: Option<Reading>) {
     let now = Instant::now();
     critical_section::with(|cs| {
@@ -73,24 +67,22 @@ pub fn publish(reading: Option<Reading>) {
 
 /// Returns the monitor's state now. Never touches the I²C bus.
 pub fn snapshot() -> Snapshot {
-    #[cfg(feature = "current-monitor")]
-    {
-        let (latest, count) = critical_section::with(|cs| {
-            let s = STATE.borrow_ref(cs);
-            (s.latest, s.count)
-        });
-        let monitor = match latest {
-            Some((reading, at)) => Monitor::Reading {
-                reading,
-                age_ms: u32::try_from(at.elapsed().as_millis()).unwrap_or(u32::MAX),
-            },
-            None => Monitor::NotAnswering,
+    if crate::config::CURRENT_MONITOR.is_none() {
+        return Snapshot {
+            monitor: Monitor::None,
+            count: 0,
         };
-        Snapshot { monitor, count }
     }
-    #[cfg(not(feature = "current-monitor"))]
-    Snapshot {
-        monitor: Monitor::None,
-        count: 0,
-    }
+    let (latest, count) = critical_section::with(|cs| {
+        let s = STATE.borrow_ref(cs);
+        (s.latest, s.count)
+    });
+    let monitor = match latest {
+        Some((reading, at)) => Monitor::Reading {
+            reading,
+            age_ms: u32::try_from(at.elapsed().as_millis()).unwrap_or(u32::MAX),
+        },
+        None => Monitor::NotAnswering,
+    };
+    Snapshot { monitor, count }
 }

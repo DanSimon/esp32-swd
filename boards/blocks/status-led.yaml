@@ -1,0 +1,5 @@
+# A WS2812 status LED on GPIO48, where most ESP32-S3 dev boards put theirs
+# (docs/hardware.md#status-led).
+led:
+  model: ws2812
+  data_pin: GPIO48

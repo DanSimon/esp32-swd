@@ -10,7 +10,7 @@ changes which board it reaches, and switching polling decides whether the backgr
 reaches a port.
 
 Hosts send them like any other CMSIS-DAP command, over the bulk endpoints (EP1 OUT, EP81 IN).
-A `multiport` build with several CMSIS-DAP interfaces has interface *n* on EP *n*+1 OUT/IN,
+A multiport build with several CMSIS-DAP interfaces has interface *n* on EP *n*+1 OUT/IN,
 and answers these on every interface, so a host can manage the probe through whichever one is
 free ([multiport.md](multiport.md)). A response always starts with the command ID. Firmware that doesn't implement a command
 answers `[id, 0xFF]`.
@@ -80,23 +80,23 @@ other.
 | 0    | Command  | `0x83` |
 | 1    | Status   | `0x00` OK |
 | 2    | Layout   | Layout version, currently 2 |
-| 3    | Features | Bit 0 polling on at boot (`poll`), bit 1 current monitor, bit 2 `neopixel`, bit 3 port switching, bit 4 several interfaces, bit 5 per-port LEDs |
+| 3    | Features | Bit 0 polling on at boot (`poll`), bit 1 current monitor, bit 2 status LED (`neopixel`), bit 3 port switching, bit 4 several interfaces, bit 5 per-port LEDs |
 | 4    | Target   | 0 unknown, 1 absent, 2 present |
 | 5–8  | DPIDR    | Little-endian, 0 unless the target is present |
 
 New fields get appended, so hosts should ignore any bytes they don't know. The layout version
 changes only for an incompatible layout.
 
-The feature bits say how the firmware was built. Bit 0 means every port is polled from boot;
-every build can poll, and `DAP_Vendor5` switches it per port. The current-monitor bit means a monitor is
-compiled in, whose readings `DAP_Vendor4` reports; the chip itself may still be missing. Bits 3
-and 4 describe a `multiport` build ([multiport.md](multiport.md)): bit 3 means there are more
+The feature bits say how the firmware was built and for which board spec. Bit 0 means every port is polled from boot;
+every build can poll, and `DAP_Vendor5` switches it per port. The current-monitor bit means the board has a monitor
+(`current_monitor` in its spec), whose readings `DAP_Vendor4` reports; the chip itself may still be missing. Bit 2 means
+the board has a status LED (`led`). Bits 3 and 4 describe a multiport board's build ([multiport.md](multiport.md)): bit 3 means there are more
 ports than interfaces, so `DAP_Vendor2` can move an interface; bit 4 means more than one
 CMSIS-DAP interface, each usable at the same time as the others. One interface over several
 ports sets bit 3 only, one interface per port bit 4 only, and a build in between both; a
 single-port build sets neither. Firmware from before the `multiport` feature set the same
-bits for its `multiport-lines` and `multiprobe` builds. Bit 5 means a multiport build drives
-a status LED strip with one LED per port.
+bits for its `multiport-lines` and `multiprobe` builds. Bit 5 means a multiport board drives
+a status LED strip (`port_leds`) with one LED per port.
 
 The target field reports what the background poll task last saw on the asking interface's
 port:

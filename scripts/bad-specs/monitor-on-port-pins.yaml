@@ -1,0 +1,18 @@
+# expect: a port.N pin is the current monitor's current_monitor.scl_pin or sda_pin
+chip:
+  model: esp32s3
+port:
+  0:
+    swclk: GPIO2
+    swdio: GPIO3
+    swdio_sense: GPIO3
+  1:
+    swclk: GPIO8
+    swdio: GPIO9
+    swdio_sense: GPIO9
+current_monitor:
+  model: ina228
+  scl_pin: GPIO9
+  sda_pin: GPIO8
+  shunt_ohms: 0.1
+  addr: 0x40

@@ -1,0 +1,12 @@
+# expect: port.2 without port.1
+chip:
+  model: esp32s3
+port:
+  0:
+    swclk: GPIO6
+    swdio: GPIO5
+    swdio_sense: GPIO3
+  2:
+    swclk: GPIO10
+    swdio: GPIO11
+    swdio_sense: GPIO11

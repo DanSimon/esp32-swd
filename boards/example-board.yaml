@@ -1,0 +1,10 @@
+extends: blocks/single-port
+include: blocks/status-led
+board:
+  description: ESP32-S3 supermini with an INA228 current monitor and SSD1306 display, and no nRESET (docs/hardware.md#example-board)
+current_monitor:
+  model: ina228
+  scl_pin: GPIO9
+  sda_pin: GPIO8
+  shunt_ohms: 0.1
+  addr: 0x40
