@@ -1,17 +1,17 @@
-<!-- Attaching several target boards to one probe: the multiport build, its interfaces and
+<!-- Attaching several target boards to one probe: multiport boards, their interfaces and
 the ports they're routed to, the port table, and the per-port LEDs. -->
 
 # Several target boards on one probe
 
-The `multiport` build attaches several target boards to one probe. The probe has N target
-ports, one row each in the `PORTS` table, and M CMSIS-DAP interfaces, M ≤ N, set at build
-time. Each interface is routed to one port at a time, and debuggers on different interfaces
+A multiport board attaches several target boards to one probe: its board spec has more
+than one row in the port table ([boards/README.md](../boards/README.md)). The probe has N
+target ports, one per row, and M CMSIS-DAP interfaces, M ≤ N, set at build time. Each interface is routed to one port at a time, and debuggers on different interfaces
 run at the same time. A host can move its interface to another port that no interface is
 on.
 
 ```bash
-cargo run --release --features multiport                            # as many interfaces as allowed
-ESP32_SWD_INTERFACES=1 cargo run --release --features multiport      # one interface
+BOARDSPEC_BOARD=multiport cargo run --release                          # as many interfaces as allowed
+BOARDSPEC_BOARD=multiport ESP32_SWD_INTERFACES=1 cargo run --release   # one interface
 ```
 
 `ESP32_SWD_INTERFACES` is 1 to 4, and at most the port count; unset, it is the port count up
@@ -32,7 +32,7 @@ boards.
 
 Each board gets its own SWDIO wire, through a 100 Ω resistor from its `swdio` pad, with its
 `swdio_sense` pad straight on the line, or one pad doing both (`swdio_sense` equal to
-`swdio` in the table). Boards stay powered and wired while off the wire, so a running board
+`swdio` in the spec). Boards stay powered and wired while off the wire, so a running board
 (a BLE peer, say) is left alone. A port off the wire has its SWCLK held low, so a board with
 its own SWCLK sees no clock edges at all. A switch moves SWCLK between SPI2 and the low
 GPIO without ever letting it float: a board that pulls SWCLK up, such as the RP2040, would
@@ -44,9 +44,10 @@ Execute = 0.
 
 ## The port table
 
-The port table is `PORTS` in `lib/src/config.rs`, one row per port; the port count is its
-length. The default is a table for four boards, each with its own SWCLK and one pad for
-SWDIO and sense, with no nRESET and no enables:
+The port table is the spec's `port.N` rows, `port.0` up with no gaps; the port count is
+their number. The `multiport` and `multiport-bare` specs share a table for four boards
+(`boards/blocks/multiport-4.yaml`), each with its own SWCLK and one pad for SWDIO and
+sense, with no nRESET and no enables:
 
 | Port | SWCLK | SWDIO = sense |
 |------|-------|---------------|
@@ -55,8 +56,8 @@ SWDIO and sense, with no nRESET and no enables:
 | 2 | 8 | 9 |
 | 3 | 10 | 11 |
 
-Port 2 uses GPIO 8 and 9, the current monitor's I²C pins, so the default table builds
-only without an INA chip feature. To use both, move port 2 or the I²C pins.
+Port 2 uses GPIO 8 and 9, the default current-monitor I²C pins, so a board on this table
+with a current monitor puts its I²C bus on other pins.
 
 The build checks the table as it does a single-port one ([hardware.md](hardware.md#pin-checks)),
 plus a rule that depends on the interface count:
@@ -68,15 +69,29 @@ plus a rule that depends on the interface count:
   then costs at least two pads, SWCLK and SWDIO.
 
 The table holds up to 32 ports. A wider probe only pays off with more ports than
-interfaces: eight boards over four interfaces, say, adding four rows to the default
-table:
+interfaces: eight boards over four interfaces, say, a spec that extends
+`blocks/multiport-4` with four more rows:
 
-| Port | SWCLK | SWDIO = sense |
-|------|-------|---------------|
-| 4 | 14 | 15 |
-| 5 | 16 | 17 |
-| 6 | 18 | 21 |
-| 7 | 38 | 39 |
+```yaml
+extends: blocks/multiport-4
+port:
+  4:
+    swclk: GPIO14
+    swdio: GPIO15
+    swdio_sense: GPIO15
+  5:
+    swclk: GPIO16
+    swdio: GPIO17
+    swdio_sense: GPIO17
+  6:
+    swclk: GPIO18
+    swdio: GPIO21
+    swdio_sense: GPIO21
+  7:
+    swclk: GPIO38
+    swdio: GPIO39
+    swdio_sense: GPIO39
+```
 
 ## Routes
 
@@ -97,9 +112,10 @@ uv run swdprobe info            # "interfaces  2 (0 → port 0, 1 → port 1)"
 uv run swdprobe select 3 --interface 1
 ```
 
-With one interface, the port button (GPIO 13 to GND, `PIN_PORT_BUTTON`) moves it to the
-next port. With several there is no button: whoever pressed it couldn't tell which
-debugger they'd be cutting off.
+With one interface, the port button (a switch to GND on `port_button.pin`, GPIO 13 on the
+`multiport` spec) moves it to the next port. A board without one switches ports only when
+a host asks. With several interfaces the button is unused: whoever pressed it couldn't tell
+which debugger they'd be cutting off.
 
 ### Selectors
 
@@ -141,8 +157,8 @@ Command handlers run one at a time, so a long one on one interface (a WAIT-retry
 
 ## Per-port LEDs
 
-With `neopixel`, multiport builds also drive a chain of WS2812s on GPIO 12
-(`PIN_PORT_LEDS`, `None` for no strip), one LED per port in port order, nearest the probe
+A multiport board with a status LED can also have a chain of WS2812s (`port_leds`, on
+GPIO 12 on the `multiport` spec), one LED per port in port order, nearest the probe
 first. A port with an interface on it shows its state in the status LED's colors, and is
 off while its polling is off and no host session is open on it; a port no interface is on
 is off. The onboard LED sums them up: green while any port's LED is green, blinking on any

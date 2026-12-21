@@ -41,7 +41,7 @@ FEATURE_NEOPIXEL = 1 << 2
 FEATURE_PORT_SWITCHING = 1 << 3
 # More than one CMSIS-DAP interface.
 FEATURE_MULTI_INTERFACE = 1 << 4
-# A per-port status LED strip, one LED per port (multiport builds with the Neopixel).
+# A per-port status LED strip, one LED per port (a multiport board with a status LED).
 FEATURE_PORT_LEDS = 1 << 5
 
 # Bytes of a DAP_Vendor1 response from firmware without routes: status, port count and port.

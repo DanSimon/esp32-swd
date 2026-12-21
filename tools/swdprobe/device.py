@@ -39,7 +39,7 @@ UPDATE_PID = 0x1001
 MANUFACTURER = "esp32-swd"
 
 # The CMSIS-DAP v2 bulk interfaces: interface n has endpoints n+1 OUT and 0x81+n IN. A
-# `multiport` build can have up to 4, each routed to one target port.
+# multiport build can have up to 4, each routed to one target port.
 EP_OUT = 0x01
 EP_IN = 0x81
 INTERFACE = 0

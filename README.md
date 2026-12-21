@@ -42,8 +42,8 @@ This is a hobby project: expect rough edges.
 | RP2040 (SWD multidrop) | by hand | earlier | earlier | earlier |
 | STM32G030 | earlier | tested | tested | tested |
 
-The multiport columns are the hardware suite's rigs, `multiport` builds with one interface,
-two interfaces over four ports, and one interface per port.
+The multiport columns are the hardware suite's rigs, builds of the `multiport` board with
+one interface, two interfaces over four ports, and one interface per port.
 
 - **tested:** the [hardware-test suite](hwtests/README.md) passes on it, on firmware
   0.4.0. That covers attach, DP and memory reads, reset and **flash programming**: each
@@ -83,11 +83,12 @@ parts with a weak one, such as the RP2040.
 
 **Check your status LED pin.** The default build drives a WS2812 status LED on GPIO 48 (red:
 no target, green: target, white blink: transfers). Many boards have it there, but not all:
-some use 38. Set `PIN_NEOPIXEL` in `lib/src/config.rs`, or build without the LED.
+some use 38. Write a board spec with your LED pin, or build `generic-bare`, which has no
+LED.
 
-All pins live in `lib/src/config.rs` and are checked at build time. See
-[docs/hardware.md](docs/hardware.md) for remapping, the current monitor and an example
-board.
+The pins and parts come from a board spec in [boards/](boards/README.md), checked at build
+time. See [docs/hardware.md](docs/hardware.md) for remapping, the current monitor and an
+example board.
 
 ## Build and flash
 
@@ -134,8 +135,9 @@ $ espflash flash --chip esp32s3 --port /dev/ttyACM0 target/xtensa-esp32s3-none-e
 The probe comes back by itself once flashing finishes. `espflash reset --chip esp32s3
 --port /dev/ttyACM0` leaves update mode without flashing.
 
-Features select the LED, whether the background target poll starts on, a current monitor
-and several target boards (`multiport`), such as `cargo build --release --features ina228`. See
+`BOARDSPEC_BOARD` picks the board spec to build for: its LED, current monitor and number of
+target boards, such as `BOARDSPEC_BOARD=example-board cargo build --release`. The `poll`
+feature, on by default, starts the background target poll at boot. See
 [docs/building.md](docs/building.md).
 
 ## Use

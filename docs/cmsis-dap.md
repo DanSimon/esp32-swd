@@ -14,7 +14,7 @@ commands are specified in [vendor-commands.md](vendor-commands.md).
   the manufacturer string `esp32-swd`. A device that's given away or sold needs its own
   VID/PID, set in `lib/src/usb.rs` (`VID`, `PID`), `tools/swdprobe/device.py` (`USB_VID`,
   `USB_PID`), `tools/70-esp32-swd.rules` and `hwtests/dap.py`.
-- Interface string `"CMSIS-DAP v2"` (bulk transport, class FF/00/00). A `multiport` build
+- Interface string `"CMSIS-DAP v2"` (bulk transport, class FF/00/00). A multiport build
   with several interfaces names each: `"CMSIS-DAP v2 port <n>"` with one interface per
   port, else `"CMSIS-DAP v2 interface <n>"` ([multiport.md](multiport.md#interface-names)).
 - Bulk endpoints EP1 OUT / EP81 IN, 64-byte max packet; with several interfaces, interface
@@ -67,7 +67,7 @@ of `DAP_Transfer` (refused, below), and driving SWCLK or SWDIO from `DAP_SWJ_Pin
   `DAP_ERROR`. Until a host sends one, and once its session ends, the clock is
   `SWD_DEFAULT_FREQ_HZ` (2 MHz); the background poll uses the session's clock. See
   [swd-driver.md](swd-driver.md#clock-speed).
-- **`DAP_ResetTarget`:** on a port with no nRESET (`nreset: None`, any build) it does
+- **`DAP_ResetTarget`:** on a port with no nRESET (no `port.N.nreset` in the board spec) it does
   nothing and answers Execute = 0 (probe-rs resets over SWD anyway); elsewhere Execute = 1.
 - **`DAP_SWJ_Pins`** drives nRESET only (SWCLK and SWDIO stay with SPI2), and ignores the
   nRESET bit on a port without one. It waits until nRESET reads as driven or the wait (at

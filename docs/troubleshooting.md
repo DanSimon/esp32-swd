@@ -51,9 +51,9 @@ say. `uv run swdprobe info` shows whether the probe sees a target and its DPIDR.
 
 ## The status LED never lights, or the wrong one does
 
-The LED pin is `PIN_NEOPIXEL` in `lib/src/config.rs`, GPIO 48 by default. Some boards use
-38 (the ESP32-S3-DevKitC-1 v1.1, for one). Set it to your board's pin, or build without
-the LED. See [hardware.md](hardware.md#status-led).
+The LED pin is the board spec's `led.data_pin`, GPIO 48 on the `generic` spec. Some boards
+use 38 (the ESP32-S3-DevKitC-1 v1.1, for one). Build a spec with your board's pin, or one
+without `led` (`generic-bare`). See [hardware.md](hardware.md#status-led).
 
 ## The status LED is off, but the probe answers
 
@@ -77,7 +77,7 @@ command again, which works once anything has woken the DP. See
 
 ## probe-rs asks which probe to use, or fails without a terminal
 
-On a `multiport` build with several interfaces, each interface is its own probe, and a
+On a multiport build with several interfaces, each interface is its own probe, and a
 selector without the interface (`1209:0001:<serial>`) matches them all. Name the
 interface: `--probe 1209:0001-<n>:<serial>`. `uv run swdprobe info` lists the selectors
 and the port each interface is on. See [multiport.md](multiport.md#selectors).
@@ -89,11 +89,13 @@ reaches whichever port it's on when probe-rs runs; someone may have moved it sin
 looked. Check `uv run swdprobe info`, or let `swdprobe`'s `use_port` route and hold it. See
 [multiport.md](multiport.md#selectors).
 
-## A current-monitor build with `multiport` refuses to build
+## A board spec refuses to build
 
-The default multiport port table uses GPIO 8 and 9, which are also the current monitor's
-I²C pins, and the build-time pin check refuses a pin used twice. Move port 2's pins or the
-I²C pins (`PIN_I2C_SCL`, `PIN_I2C_SDA`) in `lib/src/config.rs`. See
+The build checks the spec and names the fact it refuses
+([boards/README.md](../boards/README.md#adding-a-board)). A common one: a current monitor
+on the `multiport` boards' port table. The table uses GPIO 8 and 9, the default I²C pins,
+and the build-time pin check refuses a pin used twice. Move port 2's pins, or put
+`current_monitor.scl_pin` and `sda_pin` elsewhere. See
 [multiport.md](multiport.md#the-port-table).
 
 ## Windows doesn't see the probe

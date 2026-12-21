@@ -17,7 +17,8 @@ While the version is `0.x`:
 
 - A **minor** bump (`0.3.0` → `0.4.0`) may break any of: the vendor-command wire format
   ([vendor-commands.md](vendor-commands.md)), the `swdprobe` library API and CLI, the
-  feature names, or the pin configuration in `lib/src/config.rs`.
+  feature names, or the board specs in `boards/` and the facts they're read by
+  (`lib/board.schema.yaml`).
 - A **patch** bump (`0.3.0` → `0.3.1`) breaks none of them.
 
 The version only moves in a release, so a build from `master` between releases reports
@@ -76,22 +77,21 @@ Then run the checks in [CONTRIBUTING.md](../CONTRIBUTING.md#checks).
 The [hardware-test suite](../hwtests/README.md) runs against whatever each probe is
 flashed with, so build each rig's firmware from the release tree, flash its probe and run
 the suite once every probe is on its build. The rigs are `single-port` and three
-`multiport` builds told apart by their interface count; build each as below, plus the
-current-monitor chip its probe has, if any:
+builds of one multiport board told apart by their interface count. Build each from the
+board spec in `boards/` that matches its probe's wiring, as below:
 
 | Rig | Build |
 |-----|-------|
-| `single-port` | no port feature |
-| `multiport-lines` | `ESP32_SWD_INTERFACES=1`, `--features multiport` |
-| `matrix` | `ESP32_SWD_INTERFACES=2`, `--features multiport` (on a 4-port probe) |
-| `multiprobe` | `--features multiport` (one interface per port) |
+| `single-port` | `BOARDSPEC_BOARD=example-board` |
+| `multiport-lines` | `BOARDSPEC_BOARD=multiport`, `ESP32_SWD_INTERFACES=1` |
+| `matrix` | `BOARDSPEC_BOARD=multiport`, `ESP32_SWD_INTERFACES=2` |
+| `multiprobe` | `BOARDSPEC_BOARD=multiport` (one interface per port) |
 
-The port table in `lib/src/config.rs` must match the probe's wiring: a port whose nRESET
-pad isn't wired to a pull-up gets `nreset: None` in a local build, or the nRESET tests
-fail on it.
+The spec must match the probe's wiring: a port with `nreset` whose nRESET pad isn't wired
+to a pull-up fails the nRESET tests.
 
 ```bash
-[ESP32_SWD_INTERFACES=<n>] cargo build --release --features <rig's features>
+BOARDSPEC_BOARD=<spec> [ESP32_SWD_INTERFACES=<n>] cargo build --release
 uv run swdprobe --serial <probe> bootloader      # prints the port
 espflash flash --chip esp32s3 --port <port> target/xtensa-esp32s3-none-elf/release/esp32-swd-bin
 uv run swdprobe list                             # every probe's MODE is `probe`

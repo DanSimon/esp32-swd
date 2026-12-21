@@ -1,9 +1,9 @@
-<!-- Installing the Xtensa toolchain, the build features, flashing a bare board and updating
+<!-- Installing the Xtensa toolchain, board specs and build features, flashing a bare board and updating
 a running probe, reading panics, and the checks CI runs. -->
 
 # Building and flashing
 
-Installing the toolchain, building the firmware with the features you need, flashing a
+Installing the toolchain, building the firmware for your board, flashing a
 board for the first time, and updating a probe that already runs this firmware.
 
 ## Toolchain
@@ -36,8 +36,8 @@ installed": run the `espup install` above.
 ## Building
 
 ```bash
-cargo build --release                       # default: status LED + background poll
-cargo build --release --features ina228     # add the INA228 current monitor
+cargo build --release                                   # the generic board: status LED + background poll
+BOARDSPEC_BOARD=example-board cargo build --release     # the example board, with its INA228
 ```
 
 The binary is `target/xtensa-esp32s3-none-elf/release/esp32-swd-bin`.
@@ -46,40 +46,40 @@ The binary is `target/xtensa-esp32s3-none-elf/release/esp32-swd-bin`.
 `espflash flash --monitor --chip esp32s3`. espflash picks the serial port itself when
 there's one candidate; set `ESPFLASH_PORT=/dev/ttyACM0` (say) when there are several.
 
+### Board specs
+
+The firmware is built for a board spec from [`boards/`](../boards/README.md), named by
+`BOARDSPEC_BOARD`, `generic` when it's unset. The spec gives the port table and every
+other pin, and says which parts the board has: a status LED, a per-port LED strip, a port
+button, a current monitor. A spec that doesn't fit fails the build. [boards/README.md](../boards/README.md)
+lists the specs, their facts and how to add one.
+
 ### Feature flags
 
 | Feature | Effect |
 |---------|--------|
-| *(default)* | `neopixel` + `poll`: status LED, and every port polled from boot. Needs nothing on the board beyond the SWD pins |
-| `neopixel` | WS2812 status LED on `PIN_NEOPIXEL`: red = no target, green = target, white blink = transfers, off = polling off (see [hardware.md](hardware.md#status-led)). On multiport builds also the per-port strip on `PIN_PORT_LEDS`. Off → the LED code and the RMT peripheral are compiled out, and the pin is left alone |
+| *(default)* | `poll` |
 | `poll` | Every port is polled from boot. The background target poll is a DPIDR read (after a JTAG-to-SWD switch until a target answers) every 100 ms on each polled port with no host session active. It never requests DP power-up, so it leaves the target's power state alone. Every build can poll, and a host switches it per port at run time (`swdprobe poll`). Off → polling starts off on every port, so the probe never drives the wire unless a host asks it to, turning polling on included |
-| `ina219` / `ina226` / `ina228` | Enable the current monitor and select its chip (none by default). See [hardware.md](hardware.md#current-monitor) |
-| `multiport` | Several target boards, with as many CMSIS-DAP interfaces as `ESP32_SWD_INTERFACES` says, each routed to one board at a time and usable at once. See [multiport.md](multiport.md) |
 | `test-pins` | Skips USB; blinks port 0's SWDIO, SWCLK and nRESET in turn, for hardware bring-up |
 | `test-swd` | Skips USB; loops a bare SWD comms test (JTAG-to-SWD switch, DPIDR read, power-up) |
 
-An internal feature, enabled by the ones above: `current-monitor` (by a chip feature).
+The `bin` crate depends on `esp32-swd` with `default-features = false`, so its own `poll`
+feature is what turns the library's polling on at boot.
 
-`ESP32_SWD_INTERFACES`, read at build time, sets a `multiport` build's interface count:
+`ESP32_SWD_INTERFACES`, read at build time, sets a multiport board's interface count:
 1 to 4 and at most the port count, defaulting to the port count up to 4. With 1 a host
 switches one interface between the boards; with one per port every board has its own
-interface. A single-port build refuses any value but 1. Cargo rebuilds when it changes.
+interface. A single-port board refuses any value but 1. Cargo rebuilds when it changes.
 
-The `bin` crate depends on `esp32-swd` with `default-features = false`, so its own
-`neopixel` and `poll` features are what turn the library's LED on and its polling on at boot.
-
-Every feature combination builds warning-free, except the ones that refuse to build on
-purpose: two INA chips, and the default multiport port table with an INA chip (its pins
-overlap the I²C bus).
+Every spec in `boards/` builds warning-free with every feature.
 
 ```bash
-cargo run --release --features ina228                # the example board
-cargo run --release --no-default-features            # bare probe: no LED, polling off, no monitor
-cargo run --release --no-default-features --features ina226   # current monitor only
-cargo run --release --features multiport             # several boards, one interface each
-ESP32_SWD_INTERFACES=1 cargo run --release --features multiport   # several boards, one at a time
-ESP32_SWD_INTERFACES=2 cargo run --release --features multiport   # two at a time
-cargo run --release --features test-swd
+BOARDSPEC_BOARD=generic-bare cargo run --release --no-default-features   # bare probe: no LED, polling off
+BOARDSPEC_BOARD=example-board-ina226 cargo run --release                 # an INA226 current monitor
+BOARDSPEC_BOARD=multiport cargo run --release                            # several boards, one interface each
+BOARDSPEC_BOARD=multiport ESP32_SWD_INTERFACES=1 cargo run --release     # several boards, one at a time
+BOARDSPEC_BOARD=multiport ESP32_SWD_INTERFACES=2 cargo run --release     # two at a time
+BOARDSPEC_BOARD=example-board cargo run --release --features test-swd
 ```
 
 ## First flash
@@ -161,18 +161,23 @@ commands, each as CI runs it; this section says what they cover.
   differently. The job fails if its version stops matching `rust-version`.
 - **Python versions:** the `swdprobe` unit tests run on Python 3.12, the oldest it
   supports, and on 3.14, the repo's own.
-- **Feature combinations:** `scripts/feature-combos.sh` lists them; a new feature needs a
-  row there. The combinations that refuse to build on purpose are left out.
-  `scripts/clippy-features.sh` runs clippy on each, and `scripts/rustdoc-features.sh`
-  rustdoc.
+- **Builds:** `scripts/feature-combos.sh` lists the builds that must be warning-free, each a
+  board spec with optional `ESP32_SWD_INTERFACES` and cargo flags. Every spec in `boards/`
+  needs a row there, and so does a new feature. `scripts/clippy-features.sh` runs clippy on
+  each, and `scripts/rustdoc-features.sh` rustdoc; both fail if a spec has no row.
+- **Bad specs:** `scripts/bad-specs.sh` builds each spec in `scripts/bad-specs/` and fails
+  unless the build refuses it with the message its `# expect:` line quotes: a gap in the
+  port table, a pin not written `GPIOn`, a current monitor on port pins, an LED strip
+  without a status LED.
 - **Rustdoc** runs with `--document-private-items`, since most modules are `pub(crate)`,
-  and documents the probe library and the current monitor with the features the binary
-  builds them with. Broken intra-doc links fail it: a bit range like `A[3:2]` in a doc
+  and documents the probe library and the current monitor as each build in the list
+  builds them. Broken intra-doc links fail it: a bit range like `A[3:2]` in a doc
   comment needs backticks.
 - **Linker warnings** only show on a link, and `-D warnings` doesn't cover them, so the
   release build adds `-D linker-messages`. The one ld always gives with esp-hal's linker
   script, an RWX `LOAD` segment, is turned off in `bin/build.rs`, which says why.
-- **cargo deny** allows permissive licenses and crates.io only, and fails on advisories
+- **cargo deny** allows permissive licenses, and crates.io and boardspec's git repository
+  only, and fails on advisories
   and yanked crates; the ones `deny.toml` ignores carry their reason. It also runs weekly.
 - **Version check:** `scripts/check-version.sh` fails unless the workspace version,
   `swdprobe`'s and the newest release in `CHANGELOG.md` are the same
