@@ -16,6 +16,10 @@ const MAX_PORTS: usize = 32;
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(probe)");
     println!("cargo::rustc-check-cfg=cfg(multiport)");
+    // `emit` declares only the flags of the specs in the directory, which may have no
+    // board with these parts.
+    println!("cargo::rustc-check-cfg=cfg(spec_led)");
+    println!("cargo::rustc-check-cfg=cfg(spec_current_monitor)");
     let test = ["CARGO_FEATURE_TEST_PINS", "CARGO_FEATURE_TEST_SWD"]
         .iter()
         .any(|f| std::env::var_os(f).is_some());

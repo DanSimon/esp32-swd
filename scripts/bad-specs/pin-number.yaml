@@ -1,0 +1,8 @@
+# expect: port.0.swclk: "6" isn't a GPIO name like GPIO9
+chip:
+  model: esp32s3
+port:
+  0:
+    swclk: 6
+    swdio: GPIO5
+    swdio_sense: GPIO3

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Documents the firmware, private items included, in every supported feature combination,
-# failing on any rustdoc warning.
+# Documents the firmware, private items included, in every supported build (board spec
+# and features), failing on any rustdoc warning.
 #
 # Usage: scripts/rustdoc-features.sh
 set -euo pipefail
@@ -13,14 +13,14 @@ fi
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/feature-combos.sh
 . scripts/feature-combos.sh
+check_boards_covered
 
 # The `cargo doc` package and feature flags for a combination. Cargo applies feature flags
-# to every selected package, so naming `esp32-swd` or `current-monitor` alongside the bin
-# would also turn on their own defaults (for `current-monitor`, an INA chip that clashes
-# with the one the combination picks). Instead, every feature is named through the bin,
-# so each crate is documented with exactly the features the bin builds it with.
+# to every selected package, so naming `esp32-swd` alongside the bin would also turn on its
+# own defaults. Instead, every feature is named through the bin, so each crate is
+# documented with exactly the features the bin builds it with.
 doc_args() {
-    local -a words features=() packages=(-p esp32-swd-bin -p esp32-swd)
+    local -a words features=() packages=(-p esp32-swd-bin -p esp32-swd -p current-monitor)
     local defaults=1 feature i qualified=()
     split_combo "$1"
     words=("${COMBO_FLAGS[@]}")
@@ -35,10 +35,6 @@ doc_args() {
     fi
     for feature in "${features[@]}"; do
         qualified+=("esp32-swd-bin/$feature")
-        # The bin only pulls the current monitor in with an INA chip.
-        if [[ $feature == ina* ]]; then
-            packages+=(-p current-monitor)
-        fi
     done
     printf '%s\n' "${packages[@]}" --no-default-features
     if ((${#qualified[@]})); then
@@ -48,7 +44,7 @@ doc_args() {
 
 failed=()
 for combo in "${COMBOS[@]}"; do
-    name="doc ${combo:-(default features)}"
+    name="doc $combo"
     echo "::group::cargo $name"
     mapfile -t args < <(doc_args "$combo")
     split_combo "$combo"
@@ -62,4 +58,4 @@ if ((${#failed[@]})); then
     printf 'failed: %s\n' "${failed[@]}" >&2
     exit 1
 fi
-echo "all ${#COMBOS[@]} feature combinations document warning-free"
+echo "all ${#COMBOS[@]} builds document warning-free"

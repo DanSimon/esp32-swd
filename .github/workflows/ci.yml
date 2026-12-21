@@ -52,10 +52,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: rustfmt
         run: cargo fmt --all --check
-      - name: clippy, every feature combination
+      - name: clippy, every board and feature build
         run: scripts/clippy-features.sh
+      - name: bad board specs fail the build
+        run: scripts/bad-specs.sh
       # Private items too: most modules are `pub(crate)`, so their docs only render with it.
-      - name: rustdoc, every feature combination
+      - name: rustdoc, every board and feature build
         run: scripts/rustdoc-features.sh
       # Only a link shows linker warnings, and only the final crate's rustc reports them, so
       # they are denied there; `-D warnings` alone doesn't cover `linker_messages`.

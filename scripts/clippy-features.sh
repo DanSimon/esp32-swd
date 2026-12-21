@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs clippy (which runs `cargo check` too) on the firmware in every supported feature
-# combination, failing on any warning.
+# Runs clippy (which runs `cargo check` too) on the firmware in every supported build
+# (board spec and features), failing on any warning.
 #
 # Usage: scripts/clippy-features.sh
 set -euo pipefail
@@ -13,10 +13,11 @@ fi
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/feature-combos.sh
 . scripts/feature-combos.sh
+check_boards_covered
 
 failed=()
 for combo in "${COMBOS[@]}"; do
-    name="clippy ${combo:-(default features)}"
+    name="clippy $combo"
     echo "::group::cargo $name"
     split_combo "$combo"
     if ! env "${COMBO_ENV[@]}" cargo clippy --locked -p esp32-swd-bin "${COMBO_FLAGS[@]}" -- -D warnings; then
@@ -29,4 +30,4 @@ if ((${#failed[@]})); then
     printf 'failed: %s\n' "${failed[@]}" >&2
     exit 1
 fi
-echo "all ${#COMBOS[@]} feature combinations are clippy-clean"
+echo "all ${#COMBOS[@]} builds are clippy-clean"
