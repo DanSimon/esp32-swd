@@ -1,11 +1,10 @@
 //! Flashable firmware entry point: boots the ESP32-S3 under esp-rtos, then runs the
-//! CMSIS-DAP probe (`esp32_swd::run`) alongside the optional current monitor, whose
-//! readings it hands to the probe for `DAP_Vendor4`.
+//! CMSIS-DAP probe (`esp32_swd::run`) alongside the current monitor, on a board whose
+//! spec has one, handing its readings to the probe for `DAP_Vendor4`.
 #![no_std]
 #![no_main]
 
 use embassy_executor::Spawner;
-#[cfg(feature = "current-monitor")]
 use embassy_time::Timer;
 use esp_hal::clock::CpuClock;
 use esp_hal::timer::timg::TimerGroup;
@@ -18,7 +17,7 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
     esp32_swd::on_panic()
 }
 
-/// Initializes the SoC and runs the probe and, if built in, the current monitor.
+/// Initializes the SoC and runs the probe and, if the board has one, the current monitor.
 #[esp_rtos::main]
 async fn main(_spawner: Spawner) -> ! {
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
@@ -28,7 +27,6 @@ async fn main(_spawner: Spawner) -> ! {
     esp_rtos::start(timg0.timer0);
 
     let f1 = esp32_swd::run(esp32_swd::Peripherals {
-        #[cfg(feature = "neopixel")]
         rmt: peripherals.RMT,
         usb0: peripherals.USB0,
         gpio20: peripherals.GPIO20,
@@ -38,32 +36,39 @@ async fn main(_spawner: Spawner) -> ! {
         timg1: peripherals.TIMG1,
     });
 
-    #[cfg(feature = "current-monitor")]
-    {
-        use esp_hal::gpio::AnyPin;
-        use esp32_swd::config::{PIN_I2C_SCL, PIN_I2C_SDA};
-        // SAFETY: the library's pin checks keep the I2C pins off every GPIO it takes,
-        // and nothing else here uses them.
-        let (scl, sda) = unsafe { (AnyPin::steal(PIN_I2C_SCL), AnyPin::steal(PIN_I2C_SDA)) };
-        let f2 = current_monitor::run(
-            current_monitor::Peripherals {
-                i2c0: peripherals.I2C0,
-                scl,
-                sda,
+    let Some(monitor) = esp32_swd::config::CURRENT_MONITOR else {
+        f1.await
+    };
+    use esp_hal::gpio::AnyPin;
+    use esp32_swd::config::InaModel;
+    // SAFETY: the library's pin checks keep the I2C pins off every GPIO it takes, and
+    // nothing else here uses them.
+    let (scl, sda) = unsafe { (AnyPin::steal(monitor.scl), AnyPin::steal(monitor.sda)) };
+    let f2 = current_monitor::run(
+        current_monitor::Peripherals {
+            i2c0: peripherals.I2C0,
+            scl,
+            sda,
+        },
+        current_monitor::Config {
+            model: match monitor.model {
+                InaModel::Ina219 => current_monitor::Model::Ina219,
+                InaModel::Ina226 => current_monitor::Model::Ina226,
+                InaModel::Ina228 => current_monitor::Model::Ina228,
             },
-            |m| {
-                esp32_swd::monitor::publish(m.map(|m| esp32_swd::monitor::Reading {
-                    bus_voltage_mv: m.bus_voltage_mv,
-                    current_ma: m.current_ma,
-                    power_mw: m.power_mw,
-                }))
-            },
-        );
-        embassy_futures::join::join(f1, f2).await;
-        loop {
-            Timer::after_secs(10).await;
-        }
+            shunt_ohms: monitor.shunt_ohms,
+            addr: monitor.addr,
+        },
+        |m| {
+            esp32_swd::monitor::publish(m.map(|m| esp32_swd::monitor::Reading {
+                bus_voltage_mv: m.bus_voltage_mv,
+                current_ma: m.current_ma,
+                power_mw: m.power_mw,
+            }))
+        },
+    );
+    embassy_futures::join::join(f1, f2).await;
+    loop {
+        Timer::after_secs(10).await;
     }
-    #[cfg(not(feature = "current-monitor"))]
-    f1.await
 }

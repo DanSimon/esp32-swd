@@ -20,7 +20,9 @@ use embedded_graphics::prelude::*;
 use embedded_graphics::text::Text;
 use esp_hal::Async;
 use esp_hal::gpio::AnyPin;
-use esp_hal::i2c::master::{BusTimeout, Config, Error as I2cError, I2c, SoftwareTimeout};
+use esp_hal::i2c::master::{
+    BusTimeout, Config as I2cConfig, Error as I2cError, I2c, SoftwareTimeout,
+};
 use esp_hal::peripherals;
 use esp_hal::time::{Duration, Rate};
 use heapless::String;
@@ -28,31 +30,28 @@ use ssd1306::mode::BufferedGraphicsModeAsync;
 use ssd1306::prelude::*;
 use ssd1306::{I2CDisplayInterface, Ssd1306Async};
 
-// `Ina` aliases the one driver the chip feature selects. All three share `read()`;
-// `new_ina` handles their different constructors.
+use self::ina2xx::{Averaging, ConversionTime, Ina219, Ina226, Ina228, Mode};
 
-#[cfg(not(any(feature = "ina219", feature = "ina226", feature = "ina228")))]
-compile_error!("enable exactly one INA chip feature: `ina219`, `ina226`, or `ina228`");
+/// The INA chip on the board.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Model {
+    Ina219,
+    Ina226,
+    Ina228,
+}
 
-#[cfg(any(
-    all(feature = "ina219", feature = "ina226"),
-    all(feature = "ina219", feature = "ina228"),
-    all(feature = "ina226", feature = "ina228"),
-))]
-compile_error!("enable only one INA chip feature: `ina219`, `ina226`, or `ina228`");
+/// The board's monitor: its chip, shunt resistor and I²C address.
+#[derive(Clone, Copy, Debug)]
+pub struct Config {
+    pub model: Model,
+    /// The shunt resistor, in ohms (see docs/hardware.md#current-monitor).
+    pub shunt_ohms: f32,
+    /// The INA's 7-bit I²C address.
+    pub addr: u8,
+}
 
-#[cfg(feature = "ina219")]
-use ina2xx::Ina219 as Ina;
-#[cfg(feature = "ina226")]
-use ina2xx::Ina226 as Ina;
-#[cfg(feature = "ina228")]
-use ina2xx::Ina228 as Ina;
-
-#[cfg(feature = "ina228")]
-use self::ina2xx::{Averaging, ConversionTime, Mode};
-
-/// Shunt resistor in ohms: set it to your board's (see docs/hardware.md#current-monitor).
-const SHUNT_OHMS: f32 = 0.1;
+/// Full-scale current the INA219 and INA226 are calibrated for, in amps.
+const MAX_AMPS: f32 = 4.0;
 
 /// Pause between INA reads while it is answering (display or not).
 const POLL_MS: u64 = 300;
@@ -118,27 +117,62 @@ pub struct Peripherals {
     pub sda: AnyPin<'static>,
 }
 
-/// Probes for the INA chip and configures it; `None` if it doesn't answer.
-fn new_ina(bus: &Bus) -> Option<Ina<BlockingDevice<'_>>> {
-    // The INA228 derives its Current_LSB from the (auto-)selected range, so it
-    // takes no `max_amps`; the INA219/INA226 take an explicit full-scale current.
-    #[cfg(feature = "ina228")]
-    let ina = Ina::new(
-        BlockingDevice(bus),
-        ina2xx::DEFAULT_ADDR,
-        SHUNT_OHMS,
-        ina2xx::RangeMode::Auto,
-        ina2xx::AdcConfig {
-            mode: Mode::Continuous(true, true, true),
-            bus_conversion_time: ConversionTime::_280us,
-            shunt_conversion_time: ConversionTime::_280us,
-            temp_conversion_time: ConversionTime::_280us,
-            averaging: Averaging::_128,
-        },
-    );
-    #[cfg(not(feature = "ina228"))]
-    let ina = Ina::new(BlockingDevice(bus), ina2xx::DEFAULT_ADDR, SHUNT_OHMS, 4.0);
-    ina.ok()
+/// The driver for the board's INA chip.
+enum Ina<'a> {
+    Ina219(Ina219<BlockingDevice<'a>>),
+    Ina226(Ina226<BlockingDevice<'a>>),
+    Ina228(Ina228<BlockingDevice<'a>>),
+}
+
+impl Ina<'_> {
+    /// Takes a reading; `None` if the chip didn't answer.
+    fn read(&mut self) -> Option<Measurement> {
+        match self {
+            Ina::Ina219(d) => d.read().ok(),
+            Ina::Ina226(d) => d.read().ok(),
+            Ina::Ina228(d) => d.read().ok(),
+        }
+    }
+
+    /// The INA228's active auto-range (`LO`/`HI`), which sets the reading's resolution;
+    /// `None` for the other chips.
+    fn range_label(&self) -> Option<&'static str> {
+        match self {
+            Ina::Ina228(d) => Some(d.range().label()),
+            _ => None,
+        }
+    }
+}
+
+/// Probes for the INA chip `config` names and configures it; `None` if it doesn't answer.
+fn new_ina(bus: &Bus, config: Config) -> Option<Ina<'_>> {
+    let dev = BlockingDevice(bus);
+    let (addr, shunt) = (config.addr, config.shunt_ohms);
+    // The INA228 derives its Current_LSB from the (auto-)selected range, so it takes no
+    // full-scale current; the INA219/INA226 take one.
+    match config.model {
+        Model::Ina219 => Ina219::new(dev, addr, shunt, MAX_AMPS)
+            .ok()
+            .map(Ina::Ina219),
+        Model::Ina226 => Ina226::new(dev, addr, shunt, MAX_AMPS)
+            .ok()
+            .map(Ina::Ina226),
+        Model::Ina228 => Ina228::new(
+            dev,
+            addr,
+            shunt,
+            ina2xx::RangeMode::Auto,
+            ina2xx::AdcConfig {
+                mode: Mode::Continuous(true, true, true),
+                bus_conversion_time: ConversionTime::_280us,
+                shunt_conversion_time: ConversionTime::_280us,
+                temp_conversion_time: ConversionTime::_280us,
+                averaging: Averaging::_128,
+            },
+        )
+        .ok()
+        .map(Ina::Ina228),
+    }
 }
 
 /// Brings up the display; `None` if it doesn't answer.
@@ -158,8 +192,8 @@ async fn new_display(bus: &Bus) -> Option<Display<'_>> {
 /// INA or display isn't an error: it is probed for again, backing off from `RETRY_MS`
 /// to `MAX_RETRY_MS`. Every transaction has a timeout, so the rest of the firmware never
 /// depends on this hardware being fitted or the bus being sane.
-pub async fn run(p: Peripherals, mut sink: impl FnMut(Option<Measurement>)) -> ! {
-    let i2c_config = Config::default()
+pub async fn run(p: Peripherals, config: Config, mut sink: impl FnMut(Option<Measurement>)) -> ! {
+    let i2c_config = I2cConfig::default()
         .with_frequency(Rate::from_khz(100))
         .with_timeout(BusTimeout::Maximum)
         .with_software_timeout(SoftwareTimeout::Transaction(Duration::from_millis(
@@ -185,7 +219,7 @@ pub async fn run(p: Peripherals, mut sink: impl FnMut(Option<Measurement>)) -> !
         let probed = missing && Instant::now() >= next_probe;
         if probed {
             if ina.is_none() {
-                ina = new_ina(&bus);
+                ina = new_ina(&bus, config);
             }
             if display.is_none() {
                 display = new_display(&bus).await;
@@ -197,16 +231,15 @@ pub async fn run(p: Peripherals, mut sink: impl FnMut(Option<Measurement>)) -> !
         let mut reading = None;
         if let Some(dev) = ina.as_mut() {
             match dev.read() {
-                Ok(m) => {
-                    // On the INA228 prefix the active auto-range (LO/HI) so it is
-                    // clear which resolution the reading was taken at.
-                    #[cfg(feature = "ina228")]
-                    write!(buf, "{} {:.3} mA", dev.range().label(), m.current_ma).ok();
-                    #[cfg(not(feature = "ina228"))]
-                    write!(buf, "{:.3} mA", m.current_ma).ok();
+                Some(m) => {
+                    match dev.range_label() {
+                        Some(range) => write!(buf, "{range} {:.3} mA", m.current_ma),
+                        None => write!(buf, "{:.3} mA", m.current_ma),
+                    }
+                    .ok();
                     reading = Some(m);
                 }
-                Err(_) => ina = None,
+                None => ina = None,
             }
         }
         sink(reading);
