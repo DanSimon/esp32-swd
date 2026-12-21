@@ -712,20 +712,20 @@ fn cmd_port_info(response: &mut DapResponse, ctx: &mut Ctx<'_>) {
 }
 
 /// `DAP_Vendor2` status: another interface is routed to the port.
-#[cfg(feature = "multiport")]
+#[cfg(multiport)]
 const PORT_HELD: u8 = 0x01;
 
 /// Routes the asking interface to a port, refusing one past the last or one another
 /// interface holds (docs/vendor-commands.md).
 fn cmd_port_select(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     let port = packet[1] as usize;
-    #[cfg(feature = "multiport")]
+    #[cfg(multiport)]
     let status = match crate::port::select(ctx.wire, ctx.session, ctx.interface, port) {
         Ok(()) => DAP_OK,
         Err(crate::port::Refused::Held) => PORT_HELD,
         Err(crate::port::Refused::OutOfRange) => DAP_ERROR,
     };
-    #[cfg(not(feature = "multiport"))]
+    #[cfg(not(multiport))]
     let status = if port == ctx.wire.ports.route(ctx.interface) {
         DAP_OK
     } else {
@@ -740,8 +740,8 @@ const STATUS_LAYOUT: u8 = 2;
 
 /// `DAP_Vendor3` feature bits for this build. Bit 0: polling is on at boot.
 const FEATURES: u8 = (cfg!(feature = "poll") as u8)
-    | (cfg!(feature = "current-monitor") as u8) << 1
-    | (cfg!(feature = "neopixel") as u8) << 2
+    | (cfg!(spec_current_monitor) as u8) << 1
+    | (cfg!(spec_led) as u8) << 2
     | (crate::config::PORT_SWITCHING as u8) << 3
     | (crate::config::MULTI_INTERFACE as u8) << 4
     | (crate::led::HAS_STRIP as u8) << 5;

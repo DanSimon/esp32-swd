@@ -1,11 +1,31 @@
-//! Compile-time checks on the pin assignments in `config.rs`. The firmware takes pads by
-//! number (`AnyPin::steal`), so these checks are what keep two uses off one GPIO and every
-//! pin on a GPIO the ESP32-S3 has.
+//! Compile-time checks on the board's wiring, from its spec through `config.rs`. The
+//! firmware takes pads by number (`AnyPin::steal`), so these checks are what keep two uses
+//! off one GPIO and every pin on a GPIO the ESP32-S3 has. Their messages name the spec's
+//! facts.
 
 use crate::config::{
-    HAS_PORT_BUTTON, INTERFACES, MAX_INTERFACES, MULTI_INTERFACE, PIN_I2C_SCL, PIN_I2C_SDA,
-    PIN_NEOPIXEL, PIN_PORT_BUTTON, PIN_USB_DM, PIN_USB_DP, PORT_COUNT, PORTS, Port,
+    CURRENT_MONITOR, HAS_PORT_BUTTON, INTERFACES, MAX_INTERFACES, MULTI_INTERFACE, PIN_NEOPIXEL,
+    PIN_PORT_BUTTON, PIN_PORT_LEDS, PIN_USB_DM, PIN_USB_DP, PORT_COUNT, PORTS, Port,
 };
+
+/// The current monitor's I²C clock and data pins, if the board has one.
+const I2C_SCL: Option<u8> = match CURRENT_MONITOR {
+    Some(m) => Some(m.scl),
+    None => None,
+};
+const I2C_SDA: Option<u8> = match CURRENT_MONITOR {
+    Some(m) => Some(m.sda),
+    None => None,
+};
+/// The port button's pin, if the build uses one (`HAS_PORT_BUTTON`).
+const BUTTON: Option<u8> = if HAS_PORT_BUTTON {
+    PIN_PORT_BUTTON
+} else {
+    None
+};
+
+/// The pins outside the port table: status LED, strip, port button, I²C clock and data.
+const PARTS: [Option<u8>; 5] = [PIN_NEOPIXEL, PIN_PORT_LEDS, BUTTON, I2C_SCL, I2C_SDA];
 
 /// What a GPIO does in a port row.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -89,6 +109,14 @@ const fn table_avoids(pin: u8) -> bool {
     true
 }
 
+/// No table pin is `pin`, if the board has it.
+const fn table_avoids_part(pin: Option<u8>) -> bool {
+    match pin {
+        Some(p) => table_avoids(p),
+        None => true,
+    }
+}
+
 /// `pin` is a GPIO the ESP32-S3 has.
 const fn exists(pin: u8) -> bool {
     pin <= 21 || (pin >= 26 && pin <= 48)
@@ -113,8 +141,7 @@ const fn table_pins_exist() -> bool {
     true
 }
 
-/// No table pin is one the probe needs for something else: the Neopixel, the port
-/// button (`HAS_PORT_BUTTON` only), USB, or the SPI flash/PSRAM.
+/// No table pin is USB or the SPI flash/PSRAM.
 const fn avoids_reserved() -> bool {
     let mut pin = 26;
     while pin <= 32 {
@@ -123,70 +150,55 @@ const fn avoids_reserved() -> bool {
         }
         pin += 1;
     }
-    table_avoids(PIN_NEOPIXEL)
-        && (!HAS_PORT_BUTTON || table_avoids(PIN_PORT_BUTTON))
-        && table_avoids(PIN_USB_DM)
-        && table_avoids(PIN_USB_DP)
+    table_avoids(PIN_USB_DM) && table_avoids(PIN_USB_DP)
 }
 
-/// No table pin is the current monitor's I²C, when the monitor is built in.
-const fn avoids_i2c() -> bool {
-    !cfg!(feature = "current-monitor") || (table_avoids(PIN_I2C_SCL) && table_avoids(PIN_I2C_SDA))
+/// `pin`, if the board has it, exists and isn't USB or flash.
+const fn is_usable(pin: Option<u8>) -> bool {
+    match pin {
+        Some(p) => exists(p) && !is_flash(p) && p != PIN_USB_DM && p != PIN_USB_DP,
+        None => true,
+    }
 }
 
-/// `pin`, used for something outside the table, exists and isn't USB or flash.
-const fn is_usable(pin: u8) -> bool {
-    exists(pin) && !is_flash(pin) && pin != PIN_USB_DM && pin != PIN_USB_DP
+/// Every part pin is usable (see `is_usable`).
+const fn parts_are_usable() -> bool {
+    let mut i = 0;
+    while i < PARTS.len() {
+        if !is_usable(PARTS[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
-/// The pins outside the table that this build uses (Neopixel, I²C, port button) each
-/// exist, aren't USB or flash, and are distinct from one another.
-const fn others_are_free() -> bool {
-    let neopixel = cfg!(feature = "neopixel");
-    let i2c = cfg!(feature = "current-monitor");
-    let button = HAS_PORT_BUTTON;
-    (!neopixel || is_usable(PIN_NEOPIXEL))
-        && (!i2c || (is_usable(PIN_I2C_SCL) && is_usable(PIN_I2C_SDA)))
-        && (!i2c || PIN_I2C_SCL != PIN_I2C_SDA)
-        && (!(neopixel && i2c) || (PIN_NEOPIXEL != PIN_I2C_SCL && PIN_NEOPIXEL != PIN_I2C_SDA))
-        && (!button || is_usable(PIN_PORT_BUTTON))
-        && (!(button && neopixel) || PIN_PORT_BUTTON != PIN_NEOPIXEL)
-        && (!(button && i2c) || (PIN_PORT_BUTTON != PIN_I2C_SCL && PIN_PORT_BUTTON != PIN_I2C_SDA))
+/// No two parts share a pin.
+const fn parts_are_distinct() -> bool {
+    let mut i = 0;
+    while i < PARTS.len() {
+        let mut j = i + 1;
+        while j < PARTS.len() {
+            if let (Some(a), Some(b)) = (PARTS[i], PARTS[j])
+                && a == b
+            {
+                return false;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    true
 }
 
-/// The LED strip's pin, if the strip is built in (`neopixel`), is on nothing else: not
-/// in the table, and none of the pins `avoids_reserved` and `avoids_i2c` keep it off.
-#[cfg(feature = "multiport")]
-const fn strip_pin_is_free() -> bool {
-    let Some(pin) = crate::config::PIN_PORT_LEDS else {
-        return true;
-    };
-    !cfg!(feature = "neopixel")
-        || (table_avoids(pin)
-            && exists(pin)
-            && !is_flash(pin)
-            && pin != PIN_NEOPIXEL
-            && !(HAS_PORT_BUTTON && pin == PIN_PORT_BUTTON)
-            && pin != PIN_USB_DM
-            && pin != PIN_USB_DP
-            && !(cfg!(feature = "current-monitor") && (pin == PIN_I2C_SCL || pin == PIN_I2C_SDA)))
-}
-
-const _: () = assert!(PORT_COUNT > 0, "PORTS is empty");
-#[cfg(not(feature = "multiport"))]
-const _: () = assert!(
-    PORT_COUNT == 1,
-    "PORTS has more than one row: more than one port needs `multiport`"
-);
-// `DAP_Vendor5` reports the polled ports as a 32-bit mask.
-const _: () = assert!(PORT_COUNT <= 32, "PORTS has more than 32 rows");
+const _: () = assert!(PORT_COUNT > 0, "the spec has no port.0");
 const _: () = assert!(
     table_pins_exist(),
-    "PORTS uses a GPIO the ESP32-S3 doesn't have (it has 0-21 and 26-48)"
+    "a port.N pin is a GPIO the ESP32-S3 doesn't have (it has 0-21 and 26-48)"
 );
 const _: () = assert!(
     roles_are_consistent(),
-    "PORTS gives a GPIO two roles, or shares an enable pin or a SWDIO or sense pad \
+    "the port table gives a GPIO two roles, or shares an enable pin or a SWDIO or sense pad \
      (or, with more than one interface, a SWCLK or nRESET)"
 );
 const _: () = assert!(
@@ -195,25 +207,38 @@ const _: () = assert!(
 );
 const _: () = assert!(
     INTERFACES <= PORT_COUNT,
-    "ESP32_SWD_INTERFACES is more than the port count (PORTS rows)"
+    "ESP32_SWD_INTERFACES is more than the port count (the spec's port.N rows)"
 );
 const _: () = assert!(
     avoids_reserved(),
-    "PORTS uses a reserved pin: Neopixel, port button, USB (19, 20) or flash (26-32)"
+    "a port.N pin is a reserved one: USB (GPIO19, GPIO20) or flash (GPIO26-32)"
 );
 const _: () = assert!(
-    avoids_i2c(),
-    "PORTS uses the current monitor's I2C pins (PIN_I2C_SCL, PIN_I2C_SDA); the default \
-     multiport table needs a build without an INA chip feature (ina219/ina226/ina228)"
+    table_avoids_part(PIN_NEOPIXEL),
+    "a port.N pin is the status LED's led.data_pin"
 );
 const _: () = assert!(
-    others_are_free(),
-    "PIN_NEOPIXEL, PIN_I2C_SCL/SDA or PIN_PORT_BUTTON is a GPIO the ESP32-S3 doesn't have, \
-     a reserved one (USB 19, 20 or flash 26-32), or the same as another of them"
+    table_avoids_part(PIN_PORT_LEDS),
+    "a port.N pin is the LED strip's port_leds.data_pin"
 );
-#[cfg(feature = "multiport")]
 const _: () = assert!(
-    strip_pin_is_free(),
-    "PIN_PORT_LEDS is a PORTS pin, a GPIO the ESP32-S3 doesn't have, or a reserved one: \
-     Neopixel, port button, USB, flash (26-32) or the current monitor's I2C"
+    table_avoids_part(BUTTON),
+    "a port.N pin is the port button's port_button.pin"
+);
+const _: () = assert!(
+    table_avoids_part(I2C_SCL) && table_avoids_part(I2C_SDA),
+    "a port.N pin is the current monitor's current_monitor.scl_pin or sda_pin; the \
+     blocks/multiport-4 table uses GPIO8 and GPIO9, so a current monitor on it needs \
+     other pins"
+);
+const _: () = assert!(
+    parts_are_usable(),
+    "led.data_pin, port_leds.data_pin, port_button.pin or current_monitor.scl_pin/sda_pin \
+     is a GPIO the ESP32-S3 doesn't have, or a reserved one: USB (GPIO19, GPIO20) or flash \
+     (GPIO26-32)"
+);
+const _: () = assert!(
+    parts_are_distinct(),
+    "two of led.data_pin, port_leds.data_pin, port_button.pin and \
+     current_monitor.scl_pin/sda_pin are the same GPIO"
 );

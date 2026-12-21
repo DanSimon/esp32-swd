@@ -2,22 +2,22 @@
 //! interface's route, each port's enable pin and polling flag; `select` moves an
 //! interface to another port and `route` puts an interface's port on the wire.
 
-#[cfg(feature = "multiport")]
+#[cfg(multiport)]
 use embassy_sync::{blocking_mutex::raw::NoopRawMutex, mutex::Mutex};
-#[cfg(feature = "multiport")]
+#[cfg(multiport)]
 use embassy_time::{Duration, Timer};
 use esp_hal::delay::Delay;
-#[cfg(feature = "multiport")]
+#[cfg(multiport)]
 use esp_hal::gpio::Flex;
 use esp_hal::gpio::{AnyPin, Level, Output, OutputConfig};
-#[cfg(feature = "multiport")]
+#[cfg(multiport)]
 use esp_hal::gpio::{Input, InputConfig, Pull};
 
-#[cfg(feature = "multiport")]
+#[cfg(multiport)]
 use crate::config::{HAS_PORT_BUTTON, MULTI_INTERFACE, PIN_PORT_BUTTON};
 use crate::config::{INTERFACES, PORT_COUNT, PORTS};
 use crate::dap::swd::SwdDriver;
-#[cfg(feature = "multiport")]
+#[cfg(multiport)]
 use crate::dap::{PortSession, Probe, Wire};
 
 /// Every port's bit in `Ports::polled`.
@@ -26,9 +26,9 @@ const ALL_PORTS: u32 = u32::MAX >> (32 - PORT_COUNT);
 /// Time for a board to settle after its enable pin changes.
 const SETTLE_MS: u32 = 5;
 /// How long the button must read the same level to count as a press.
-#[cfg(feature = "multiport")]
+#[cfg(multiport)]
 const DEBOUNCE_MS: u64 = 30;
-#[cfg(feature = "multiport")]
+#[cfg(multiport)]
 const BUTTON_POLL_MS: u64 = 10;
 
 /// Whether every port is polled from boot (else none is).
@@ -43,7 +43,7 @@ pub struct Ports {
     /// Each port's nRESET while it's off the wire, with more than one interface; the port
     /// on the wire has lent its own to the driver. All `None` with one interface, whose
     /// driver moves nRESET with the other lines.
-    #[cfg(feature = "multiport")]
+    #[cfg(multiport)]
     nresets: [Option<Flex<'static>>; PORT_COUNT],
     /// Interface *i*'s port. No two interfaces share a port.
     routes: [usize; INTERFACES],
@@ -69,7 +69,7 @@ impl Ports {
         });
         let mut ports = Self {
             enables,
-            #[cfg(feature = "multiport")]
+            #[cfg(multiport)]
             nresets: core::array::from_fn(|i| match PORTS[i].nreset {
                 Some(n) if MULTI_INTERFACE => Some(crate::dap::swd::nreset_pad(n)),
                 _ => None,
@@ -87,7 +87,7 @@ impl Ports {
             ports.enable(i, true);
         }
         swd.connect_port(&PORTS[0]);
-        #[cfg(feature = "multiport")]
+        #[cfg(multiport)]
         if MULTI_INTERFACE {
             swd.swap_nreset(ports.nresets[0].take());
         }
@@ -138,7 +138,7 @@ impl Ports {
 }
 
 /// Why `select` refused a port.
-#[cfg(feature = "multiport")]
+#[cfg(multiport)]
 pub enum Refused {
     /// Past the last port.
     OutOfRange,
@@ -150,7 +150,7 @@ pub enum Refused {
 /// `between` runs once every line that moves is off and before any is on again. With more
 /// than one interface, the old port takes back the nRESET it lent the driver and `to`
 /// lends its own; with one, nRESET moves with the other lines.
-#[cfg(feature = "multiport")]
+#[cfg(multiport)]
 fn move_wire(wire: &mut Wire, to: usize, between: impl FnOnce(&mut Ports, usize)) {
     let from = wire.ports.selected;
     let swd = &mut wire.adiv5.swd;
@@ -171,7 +171,7 @@ fn move_wire(wire: &mut Wire, to: usize, between: impl FnOnce(&mut Ports, usize)
 /// Ends `session`, interface `i`'s, since it was talking to another board (which releases
 /// its nRESET). Refuses a port past the last or one another interface holds, changing
 /// nothing; `port` already being `i`'s is not a move.
-#[cfg(feature = "multiport")]
+#[cfg(multiport)]
 pub fn select(
     wire: &mut Wire,
     session: &mut PortSession,
@@ -214,7 +214,7 @@ pub fn select(
 /// own SWCLK, so its SWD state pauses where its host left it, and its nRESET stays on its
 /// own pad at the level its host left. Only for more than one interface: with one, the
 /// wire is always on the interface's port.
-#[cfg(feature = "multiport")]
+#[cfg(multiport)]
 pub fn route(wire: &mut Wire, port: usize) {
     if port != wire.ports.selected {
         move_wire(wire, port, |_, _| {});
@@ -234,13 +234,13 @@ fn hold_low(n: u8) {
 
 /// Cycles the one interface to the next port on each debounced press of the button
 /// (active low). Returns at once on a build without the button (`HAS_PORT_BUTTON`).
-#[cfg(feature = "multiport")]
+#[cfg(multiport)]
 pub async fn port_button_task(probe: &'static Mutex<NoopRawMutex, Probe>) {
-    if !HAS_PORT_BUTTON {
+    let (true, Some(n)) = (HAS_PORT_BUTTON, PIN_PORT_BUTTON) else {
         return;
-    }
+    };
     // SAFETY: the button GPIO is used only here, and the pin checks keep it off the table.
-    let pin = unsafe { AnyPin::steal(PIN_PORT_BUTTON) };
+    let pin = unsafe { AnyPin::steal(n) };
     let button = Input::new(pin, InputConfig::default().with_pull(Pull::Up));
     loop {
         while button.is_high() {
