@@ -123,6 +123,7 @@ dependencies = [
  "embedded-hal 1.0.0",
  "esp-hal",
  "heapless 0.8.0",
+ "ina2xx-driver",
  "ssd1306",
 ]
 
@@ -1063,6 +1064,13 @@ name = "ident_case"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9e0384b61958566e926dc50660321d12159025e767c18e043daf26b70104c39"
+
+[[package]]
+name = "ina2xx-driver"
+version = "0.4.0"
+dependencies = [
+ "embedded-hal 1.0.0",
+]
 
 [[package]]
 name = "indexmap"

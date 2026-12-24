@@ -18,5 +18,6 @@ embassy-sync      = "0.7"
 embassy-time      = { version = "0.5" }
 embedded-graphics = "0.8"
 embedded-hal      = "1.0"
+ina2xx-driver     = { path = "../ina2xx-driver" }
 heapless          = "0.8"
 ssd1306           = { version = "0.10.0", features = ["async"] }

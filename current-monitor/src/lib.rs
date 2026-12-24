@@ -3,9 +3,7 @@
 //! Either part may be missing or fail at any time; the task then keeps probing for it.
 #![no_std]
 
-pub mod ina2xx;
-
-pub use ina2xx::Measurement;
+pub use ina2xx_driver::Measurement;
 
 use core::fmt::Write;
 
@@ -30,7 +28,7 @@ use ssd1306::mode::BufferedGraphicsModeAsync;
 use ssd1306::prelude::*;
 use ssd1306::{I2CDisplayInterface, Ssd1306Async};
 
-use self::ina2xx::{Averaging, ConversionTime, Ina219, Ina226, Ina228, Mode};
+use ina2xx_driver::{Averaging, ConversionTime, Ina219, Ina226, Ina228, Mode};
 
 /// The INA chip on the board.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -161,8 +159,8 @@ fn new_ina(bus: &Bus, config: Config) -> Option<Ina<'_>> {
             dev,
             addr,
             shunt,
-            ina2xx::RangeMode::Auto,
-            ina2xx::AdcConfig {
+            ina2xx_driver::RangeMode::Auto,
+            ina2xx_driver::AdcConfig {
                 mode: Mode::Continuous(true, true, true),
                 bus_conversion_time: ConversionTime::_280us,
                 shunt_conversion_time: ConversionTime::_280us,

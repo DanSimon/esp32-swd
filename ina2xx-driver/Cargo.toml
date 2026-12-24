@@ -1,0 +1,15 @@
+# The INA219/226/228 current-sense register driver, on embedded-hal only.
+[package]
+name         = "ina2xx-driver"
+description  = "Register-level driver for the INA219/226/228 I²C current-sense chips"
+version.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+repository.workspace   = true
+keywords.workspace     = true
+categories.workspace   = true
+publish      = false
+
+[dependencies]
+embedded-hal = "1.0"

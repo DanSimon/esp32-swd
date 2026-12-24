@@ -1,7 +1,7 @@
 # The firmware's Cargo workspace: the probe library, the flashable binary and the current
 # monitor.
 [workspace]
-members         = ["lib", "bin", "current-monitor"]
+members         = ["lib", "bin", "current-monitor", "ina2xx-driver"]
 default-members = ["bin"]
 resolver        = "2"
 
