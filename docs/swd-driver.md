@@ -3,7 +3,7 @@ framing and its measured bit counts, the clock speed, and SWD multidrop. -->
 
 # SWD driver
 
-How `lib/src/dap/swd.rs` clocks SWD through the ESP32-S3's SPI2 peripheral, the burst
+How `swd-client/src/swd.rs` clocks SWD through the ESP32-S3's SPI2 peripheral, the burst
 framing it depends on, the clock speed, and notes on SWD multidrop. Read this before
 changing anything in the driver: several of its choices look arbitrary and aren't.
 
@@ -48,7 +48,7 @@ changing anything in the driver: several of its choices look arbitrary and aren'
 - `DAP_SWD_Configure` sets the turnaround period (1–4 cycles) and the data-phase bit,
   which forces a dummy data phase even on WAIT or FAULT. Defaults: 1-cycle turnaround,
   data phase off.
-- `SwdDriver` is wrapped by `Adiv5` (`dap/adiv5.rs`), which adds typed DP register access.
+- `SwdDriver` is wrapped by `Adiv5` (`swd-client/src/adiv5.rs`), which adds typed DP register access.
   There is no AP or memory layer: the host issues those as raw `DAP_Transfer` packets.
 
 ## Burst framing: the ±1 turnarounds
@@ -116,5 +116,5 @@ included. A TARGETSEL that matches no DP silences them only until the next line 
 
 The poll task wakes and selects a DP itself (`SwdDriver::select_multidrop`, the same bits
 probe-rs sends) when a line reset and DPIDR read gets no answer, trying each TARGETSEL in
-`MULTIDROP_TARGETS` (`lib/src/poll.rs`): core 0 of the RP2040. The DP it leaves selected
+`MULTIDROP_TARGETS` (`swd-probe/src/poll.rs`): core 0 of the RP2040. The DP it leaves selected
 doesn't matter to a host, which makes its own selection.

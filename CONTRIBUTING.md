@@ -86,7 +86,7 @@ what each check covers.
 - A new feature adds its row to `scripts/feature-combos.sh` and to the feature table in
   [docs/building.md](docs/building.md#feature-flags). A new board spec in `boards/` adds
   its row to `scripts/feature-combos.sh` and to the table in
-  [boards/README.md](boards/README.md); a new fact goes in `lib/board.schema.yaml` and
+  [boards/README.md](boards/README.md); a new fact goes in `swd-probe/board.schema.yaml` and
   that README's fact table.
 
 ## Conventions

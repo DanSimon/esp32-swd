@@ -40,7 +40,7 @@ cargo build --release                                   # the generic board: sta
 BOARDSPEC_BOARD=example-board cargo build --release     # the example board, with its INA228
 ```
 
-The binary is `target/xtensa-esp32s3-none-elf/release/esp32-swd-bin`.
+The binary is `target/xtensa-esp32s3-none-elf/release/swd-probe`.
 
 `cargo run --release` builds and flashes in one step: the runner is
 `espflash flash --monitor --chip esp32s3`. espflash picks the serial port itself when
@@ -62,9 +62,6 @@ lists the specs, their facts and how to add one.
 | `poll` | Every port is polled from boot. The background target poll is a DPIDR read (after a JTAG-to-SWD switch until a target answers) every 100 ms on each polled port with no host session active. It never requests DP power-up, so it leaves the target's power state alone. Every build can poll, and a host switches it per port at run time (`swdprobe poll`). Off → polling starts off on every port, so the probe never drives the wire unless a host asks it to, turning polling on included |
 | `test-pins` | Skips USB; blinks port 0's SWDIO, SWCLK and nRESET in turn, for hardware bring-up |
 | `test-swd` | Skips USB; loops a bare SWD comms test (JTAG-to-SWD switch, DPIDR read, power-up) |
-
-The `bin` crate depends on `esp32-swd` with `default-features = false`, so its own `poll`
-feature is what turns the library's polling on at boot.
 
 `ESP32_SWD_INTERFACES`, read at build time, sets a multiport board's interface count:
 1 to 4 and at most the port count, defaulting to the port count up to 4. With 1 a host
@@ -95,7 +92,7 @@ A board that isn't running this firmware has to be put in its ROM download mode 
    ```bash
    . ~/export-esp.sh
    cargo build --release
-   espflash flash --chip esp32s3 target/xtensa-esp32s3-none-elf/release/esp32-swd-bin
+   espflash flash --chip esp32s3 target/xtensa-esp32s3-none-elf/release/swd-probe
    ```
 
    Add `--port /dev/ttyACM0` if espflash asks which port to use. espflash resets the
@@ -126,7 +123,7 @@ Probe is in bootloader mode on /dev/ttyACM0.
 Pass that port to espflash:
 
 ```bash
-espflash flash --chip esp32s3 --port /dev/ttyACM0 target/xtensa-esp32s3-none-elf/release/esp32-swd-bin
+espflash flash --chip esp32s3 --port /dev/ttyACM0 target/xtensa-esp32s3-none-elf/release/swd-probe
 ```
 
 espflash resets the chip when it finishes, and the probe comes back in CMSIS-DAP mode;
@@ -170,12 +167,12 @@ commands, each as CI runs it; this section says what they cover.
   port table, a pin not written `GPIOn`, a current monitor on port pins, an LED strip
   without a status LED.
 - **Rustdoc** runs with `--document-private-items`, since most modules are `pub(crate)`,
-  and documents the probe library and the current monitor as each build in the list
+  and documents `swd-probe`, `swd-client` and `ina2xx-driver` as each build in the list
   builds them. Broken intra-doc links fail it: a bit range like `A[3:2]` in a doc
   comment needs backticks.
 - **Linker warnings** only show on a link, and `-D warnings` doesn't cover them, so the
   release build adds `-D linker-messages`. The one ld always gives with esp-hal's linker
-  script, an RWX `LOAD` segment, is turned off in `bin/build.rs`, which says why.
+  script, an RWX `LOAD` segment, is turned off in `swd-probe/build.rs`, which says why.
 - **cargo deny** allows permissive licenses, and crates.io and boardspec's git repository
   only, and fails on advisories
   and yanked crates; the ones `deny.toml` ignores carry their reason. It also runs weekly.

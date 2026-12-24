@@ -253,7 +253,7 @@ Update a probe's firmware without touching the board:
 
 ```bash
 swdprobe bootloader
-espflash flash --chip esp32s3 --port /dev/ttyACM0 target/xtensa-esp32s3-none-elf/release/esp32-swd-bin
+espflash flash --chip esp32s3 --port /dev/ttyACM0 target/xtensa-esp32s3-none-elf/release/swd-probe
 ```
 
 `espflash reset --chip esp32s3 --port /dev/ttyACM0` returns to CMSIS-DAP mode without flashing.

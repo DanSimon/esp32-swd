@@ -12,7 +12,7 @@ commands are specified in [vendor-commands.md](vendor-commands.md).
 - VID `0x1209`, PID `0x0001`: [pid.codes](https://pid.codes/1209/0001/)' shared test PID,
   for private testing only. It isn't unique, so `swdprobe` and `hwtests/dap.py` also match
   the manufacturer string `esp32-swd`. A device that's given away or sold needs its own
-  VID/PID, set in `lib/src/usb.rs` (`VID`, `PID`), `tools/swdprobe/device.py` (`USB_VID`,
+  VID/PID, set in `swd-probe/src/usb.rs` (`VID`, `PID`), `tools/swdprobe/device.py` (`USB_VID`,
   `USB_PID`), `tools/70-esp32-swd.rules` and `hwtests/dap.py`.
 - Interface string `"CMSIS-DAP v2"` (bulk transport, class FF/00/00). A multiport build
   with several interfaces names each: `"CMSIS-DAP v2 port <n>"` with one interface per

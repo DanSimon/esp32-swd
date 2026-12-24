@@ -22,6 +22,11 @@ share one version.
 
 ### Changed
 
+- **Breaking:** the firmware's crates are now `swd-probe` (the probe firmware, flashable
+  binary included), `swd-client` (the SWD driver and ADIv5 DP access) and `ina2xx-driver`
+  (the INA219/226/228 driver). The image to flash is
+  `target/xtensa-esp32s3-none-elf/release/swd-probe`, no longer `esp32-swd-bin`, and the
+  package flag is `-p swd-probe`. The board-spec schema is `swd-probe/board.schema.yaml`.
 - A multiport board can have no port button: a one-interface build then moves between
   ports only when a host asks.
 - A board without a status LED can use GPIO 48 in its port table.
@@ -35,7 +40,7 @@ share one version.
     (INA228) or `example-board-ina219` / `example-board-ina226`;
   - `multiport`: `BOARDSPEC_BOARD=multiport`, or `multiport-bare` without `neopixel`.
 
-  The default features are `poll` alone. The pin constants in `lib/src/config.rs` are
+  The default features are `poll` alone. The pin constants in `swd-probe/src/config.rs` are
   generated from the spec, so editing them no longer remaps anything.
 
 ## [0.4.0] - 2026-12-18

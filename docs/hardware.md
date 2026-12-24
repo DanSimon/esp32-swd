@@ -45,7 +45,7 @@ number too.
 
 ### Pin checks
 
-`lib/src/pins.rs` checks every pin of the spec at build time, in every build, and refuses:
+`swd-probe/src/pins.rs` checks every pin of the spec at build time, in every build, and refuses:
 
 - a pin the ESP32-S3 doesn't have, or one on USB or the flash;
 - the same pin in two uses (the LED and a port's SWCLK, say);

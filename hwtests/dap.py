@@ -89,7 +89,7 @@ POLL_REPORT = 2
 EVERY_PORT = 0xFF
 
 #: TARGETSEL values `read_dpidr` tries before a plain line reset, the
-#: firmware's list (`MULTIDROP_TARGETS` in lib/src/poll.rs): RP2040 core 0.
+#: firmware's list (`MULTIDROP_TARGETS` in swd-probe/src/poll.rs): RP2040 core 0.
 MULTIDROP_TARGETS = (0x0100_2927,)
 
 # DAP_Transfer request bytes: APnDP (bit 0), RnW (bit 1), A[3:2] (bits 2-3).
