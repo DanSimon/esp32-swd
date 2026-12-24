@@ -1,7 +1,7 @@
-//! Optional current-monitor task: samples an INA2xx current-sense chip over I²C,
-//! hands each reading to the caller and renders it to an SSD1306 OLED display.
-//! Either part may be missing or fail at any time; the task then keeps probing for it.
-#![no_std]
+//! Optional current-monitor task: samples the INA2xx current-sense chip of the board's
+//! spec (`config::CURRENT_MONITOR`) over I²C, hands each reading to the caller and renders
+//! it to an SSD1306 OLED display. Either part may be missing or fail at any time; the task
+//! then keeps probing for it.
 
 pub use ina2xx_driver::Measurement;
 
@@ -30,23 +30,7 @@ use ssd1306::{I2CDisplayInterface, Ssd1306Async};
 
 use ina2xx_driver::{Averaging, ConversionTime, Ina219, Ina226, Ina228, Mode};
 
-/// The INA chip on the board.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Model {
-    Ina219,
-    Ina226,
-    Ina228,
-}
-
-/// The board's monitor: its chip, shunt resistor and I²C address.
-#[derive(Clone, Copy, Debug)]
-pub struct Config {
-    pub model: Model,
-    /// The shunt resistor, in ohms (see docs/hardware.md#current-monitor).
-    pub shunt_ohms: f32,
-    /// The INA's 7-bit I²C address.
-    pub addr: u8,
-}
+use crate::config::{InaModel, MonitorConfig};
 
 /// Full-scale current the INA219 and INA226 are calibrated for, in amps.
 const MAX_AMPS: f32 = 4.0;
@@ -143,19 +127,19 @@ impl Ina<'_> {
 }
 
 /// Probes for the INA chip `config` names and configures it; `None` if it doesn't answer.
-fn new_ina(bus: &Bus, config: Config) -> Option<Ina<'_>> {
+fn new_ina(bus: &Bus, config: MonitorConfig) -> Option<Ina<'_>> {
     let dev = BlockingDevice(bus);
     let (addr, shunt) = (config.addr, config.shunt_ohms);
     // The INA228 derives its Current_LSB from the (auto-)selected range, so it takes no
     // full-scale current; the INA219/INA226 take one.
     match config.model {
-        Model::Ina219 => Ina219::new(dev, addr, shunt, MAX_AMPS)
+        InaModel::Ina219 => Ina219::new(dev, addr, shunt, MAX_AMPS)
             .ok()
             .map(Ina::Ina219),
-        Model::Ina226 => Ina226::new(dev, addr, shunt, MAX_AMPS)
+        InaModel::Ina226 => Ina226::new(dev, addr, shunt, MAX_AMPS)
             .ok()
             .map(Ina::Ina226),
-        Model::Ina228 => Ina228::new(
+        InaModel::Ina228 => Ina228::new(
             dev,
             addr,
             shunt,
@@ -190,7 +174,11 @@ async fn new_display(bus: &Bus) -> Option<Display<'_>> {
 /// INA or display isn't an error: it is probed for again, backing off from `RETRY_MS`
 /// to `MAX_RETRY_MS`. Every transaction has a timeout, so the rest of the firmware never
 /// depends on this hardware being fitted or the bus being sane.
-pub async fn run(p: Peripherals, config: Config, mut sink: impl FnMut(Option<Measurement>)) -> ! {
+pub async fn run(
+    p: Peripherals,
+    config: MonitorConfig,
+    mut sink: impl FnMut(Option<Measurement>),
+) -> ! {
     let i2c_config = I2cConfig::default()
         .with_frequency(Rate::from_khz(100))
         .with_timeout(BusTimeout::Maximum)

@@ -20,7 +20,7 @@ for combo in "${COMBOS[@]}"; do
     name="clippy $combo"
     echo "::group::cargo $name"
     split_combo "$combo"
-    if ! env "${COMBO_ENV[@]}" cargo clippy --locked -p esp32-swd-bin "${COMBO_FLAGS[@]}" -- -D warnings; then
+    if ! env "${COMBO_ENV[@]}" cargo clippy --locked -p swd-probe "${COMBO_FLAGS[@]}" -- -D warnings; then
         failed+=("$name")
     fi
     echo "::endgroup::"

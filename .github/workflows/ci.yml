@@ -62,7 +62,7 @@ jobs:
       # Only a link shows linker warnings, and only the final crate's rustc reports them, so
       # they are denied there; `-D warnings` alone doesn't cover `linker_messages`.
       - name: Release build
-        run: cargo rustc --release --locked -p esp32-swd-bin -- -D warnings -D linker-messages
+        run: cargo rustc --release --locked -p swd-probe --bin swd-probe -- -D warnings -D linker-messages
 
   deny:
     name: cargo deny
@@ -148,4 +148,4 @@ jobs:
           version: ${{ env.MSRV }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build
-        run: cargo +esp-$MSRV build --release --locked -p esp32-swd-bin
+        run: cargo +esp-$MSRV build --release --locked -p swd-probe

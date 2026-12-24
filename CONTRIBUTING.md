@@ -49,7 +49,7 @@ cargo fmt --all --check
 scripts/clippy-features.sh
 scripts/bad-specs.sh
 scripts/rustdoc-features.sh
-cargo rustc --release --locked -p esp32-swd-bin -- -D warnings -D linker-messages
+cargo rustc --release --locked -p swd-probe --bin swd-probe -- -D warnings -D linker-messages
 cargo deny --locked check
 scripts/check-version.sh
 uv run --locked ruff check
@@ -58,7 +58,7 @@ uv run --locked mypy
 (cd hwtests && uv run --locked mypy)
 (cd tools && uv run --locked --python 3.12 pytest)
 (cd tools && uv run --locked --python 3.14 pytest)
-cargo +esp-1.88.0.0 build --release --locked -p esp32-swd-bin
+cargo +esp-1.88.0.0 build --release --locked -p swd-probe
 ```
 
 Two of them need more than the setup:

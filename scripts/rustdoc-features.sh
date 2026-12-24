@@ -15,12 +15,13 @@ cd "$(dirname "$0")/.."
 . scripts/feature-combos.sh
 check_boards_covered
 
-# The `cargo doc` package and feature flags for a combination. Cargo applies feature flags
-# to every selected package, so naming `esp32-swd` alongside the bin would also turn on its
-# own defaults. Instead, every feature is named through the bin, so each crate is
-# documented with exactly the features the bin builds it with.
+# `swd-probe`'s binary shares the library's crate name, so cargo documents only the
+# library; clippy still checks `main.rs` in every build.
+
+# The `cargo doc` package and feature flags for a combination. Only `swd-probe` has
+# features, and with several packages selected cargo takes them qualified by package.
 doc_args() {
-    local -a words features=() packages=(-p esp32-swd-bin -p esp32-swd -p current-monitor)
+    local -a words features=() packages=(-p swd-probe -p swd-client -p ina2xx-driver)
     local defaults=1 feature i qualified=()
     split_combo "$1"
     words=("${COMBO_FLAGS[@]}")
@@ -34,7 +35,7 @@ doc_args() {
         features+=(default)
     fi
     for feature in "${features[@]}"; do
-        qualified+=("esp32-swd-bin/$feature")
+        qualified+=("swd-probe/$feature")
     done
     printf '%s\n' "${packages[@]}" --no-default-features
     if ((${#qualified[@]})); then

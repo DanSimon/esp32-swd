@@ -2,7 +2,8 @@
 //! `board.schema.yaml`, and writes `$OUT_DIR/board.rs`, the port table and part pins that
 //! `config.rs` includes. Sets `cfg(multiport)` for a table of more than one row, the
 //! `spec_*` flags of `boardspec::build::emit`, and `cfg(probe)` for a normal probe build,
-//! one without either bring-up test feature (`test-pins`, `test-swd`).
+//! one without either bring-up test feature (`test-pins`, `test-swd`). Also passes the
+//! binary its linker arguments.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -39,6 +40,22 @@ fn main() {
     let file = out.join("board.rs");
     std::fs::write(&file, board.to_rust(spec.name()))
         .unwrap_or_else(|e| build::fail(&format!("{}: {e}", file.display())));
+
+    link_args();
+}
+
+/// Puts linkall.x last among the binary's linker scripts and turns off ld's RWX-segment
+/// warning, which esp-hal's linker script always triggers.
+fn link_args() {
+    // linkall.x must be the last linker script, or flip-link may misbehave.
+    println!("cargo:rustc-link-arg=-Tlinkall.x");
+
+    // esp-hal 1.0's esp32s3.x starts the flash-mapped code region with `.rotext_dummy`, a
+    // NOLOAD section with flags WA that only reserves address space so `.text` doesn't
+    // overlap `.rodata`. ld merges it into the `.text` segment, which then reads as RWX,
+    // though the reservation holds no data and `.text` runs from flash. Turning off only this
+    // warning keeps every other linker message visible (CI treats them as errors).
+    println!("cargo:rustc-link-arg-bins=-Wl,--no-warn-rwx-segments");
 }
 
 /// One row of the port table, as GPIO numbers.

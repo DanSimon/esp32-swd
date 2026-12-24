@@ -31,7 +31,7 @@ pub struct MonitorConfig {
     pub scl: u8,
     /// I²C data pin.
     pub sda: u8,
-    /// The shunt resistor, in ohms.
+    /// The shunt resistor, in ohms (see docs/hardware.md#current-monitor).
     pub shunt_ohms: f32,
     /// The INA's 7-bit I²C address.
     pub addr: u8,
