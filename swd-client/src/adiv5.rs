@@ -1,9 +1,7 @@
 //! ADIv5 Debug Port layer: typed DP register access, layered over the raw SWD
 //! driver. Reference: ARM IHI0031F.
 
-use super::swd::Ack;
-use super::swd::Request;
-use super::swd::SwdDriver;
+use crate::swd::{Ack, Request, SwdDriver};
 
 /// Failure modes of a DP access.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,9 +22,8 @@ pub mod dp {
 
 /// The ADIv5 view of the target, owning the SWD driver underneath it.
 ///
-/// It has no AP or memory layer: the host issues those as raw `DAP_Transfer` packets.
-/// It never requests DP power-up, which would change the target's power behavior just
-/// because the probe is plugged in.
+/// It has no AP or memory layer, and never requests DP power-up, which would change the
+/// target's power behavior.
 pub struct Adiv5 {
     pub swd: SwdDriver,
 }

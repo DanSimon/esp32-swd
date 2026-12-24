@@ -285,14 +285,14 @@ fn wait_deadline() -> esp_hal::time::Instant {
 /// Every read goes through here, the RDBUFF that collects a posted AP read included: it
 /// is the RDBUFF that sees the WAIT when the bus is stalled.
 fn read_retry(
-    swd: &mut super::swd::SwdDriver,
-    req: super::swd::Request,
+    swd: &mut swd_client::SwdDriver,
+    req: swd_client::Request,
     retries: u16,
     deadline: esp_hal::time::Instant,
-) -> Result<(super::swd::Ack, u32), u8> {
+) -> Result<(swd_client::Ack, u32), u8> {
     let mut r = swd.read(req);
     for _ in 0..retries {
-        if !matches!(r, Ok((super::swd::Ack::Wait, _))) || esp_hal::time::Instant::now() >= deadline
+        if !matches!(r, Ok((swd_client::Ack::Wait, _))) || esp_hal::time::Instant::now() >= deadline
         {
             break;
         }
@@ -303,15 +303,15 @@ fn read_retry(
 
 /// Runs an SWD write, retried on WAIT as `read_retry`.
 fn write_retry(
-    swd: &mut super::swd::SwdDriver,
-    req: super::swd::Request,
+    swd: &mut swd_client::SwdDriver,
+    req: swd_client::Request,
     data: u32,
     retries: u16,
     deadline: esp_hal::time::Instant,
-) -> Result<super::swd::Ack, u8> {
+) -> Result<swd_client::Ack, u8> {
     let mut r = swd.write(req, data);
     for _ in 0..retries {
-        if !matches!(r, Ok(super::swd::Ack::Wait)) || esp_hal::time::Instant::now() >= deadline {
+        if !matches!(r, Ok(swd_client::Ack::Wait)) || esp_hal::time::Instant::now() >= deadline {
             break;
         }
         r = swd.write(req, data);
@@ -325,7 +325,7 @@ fn write_retry(
 /// (the count stays the transfers done): a write ACKs OK before the access completes, so
 /// its WAIT or FAULT would otherwise surface on a later request, or never.
 fn cmd_transfer(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
-    use super::swd::{Ack, Request};
+    use swd_client::{Ack, Request};
 
     crate::led::note_transfer(ctx.wire.port());
     let count = packet[2];
@@ -429,7 +429,7 @@ fn cmd_transfer(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
 }
 
 /// DP RDBUFF read, which collects a posted AP read's value.
-const RDBUFF: super::swd::Request = super::swd::Request {
+const RDBUFF: swd_client::Request = swd_client::Request {
     apndp: false,
     rnw: true,
     addr: 3,
@@ -438,7 +438,7 @@ const RDBUFF: super::swd::Request = super::swd::Request {
 /// Runs `count` transfers to one register. AP reads go through the posted-read pipeline:
 /// `count` AP reads and an RDBUFF, the first data phase discarded.
 fn cmd_transfer_block(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
-    use super::swd::{Ack, Request};
+    use swd_client::{Ack, Request};
 
     crate::led::note_transfer(ctx.wire.port());
     let count = u16::from_le_bytes([packet[2], packet[3]]) as usize;
@@ -560,7 +560,7 @@ fn cmd_write_abort(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>)
     let ok = ctx
         .wire
         .adiv5
-        .dp_write(super::adiv5::dp::ABORT, abort)
+        .dp_write(swd_client::adiv5::dp::ABORT, abort)
         .is_ok();
     response.push(if ok { DAP_OK } else { DAP_ERROR }).ok();
 }
@@ -615,14 +615,15 @@ fn cmd_swj_pins(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     response.push(swj_pins_levels(ctx)).ok();
 }
 
+/// Returns the `DAP_SWJ_Pins` levels of the port on the wire: nRESET (bit 7) from its pad,
+/// SWDIO (bit 1) from the sense pad, and SWCLK (bit 0) as 0, its level between bursts.
 fn swj_pins_levels(ctx: &Ctx<'_>) -> u8 {
-    ctx.wire
-        .adiv5
-        .swd
-        .pins(&crate::config::PORTS[ctx.wire.port()])
+    let swd = &ctx.wire.adiv5.swd;
+    let pins = &crate::config::PORTS[ctx.wire.port()].pins;
+    (swd.nreset_high() as u8) << 7 | (swd.swdio_high(pins) as u8) << 1
 }
 
-/// Sets the session's SWD clock to `swd::clock_for` the request, until the session ends.
+/// Sets the session's SWD clock to `swd_client::clock_for` the request, until the session ends.
 /// Refuses 0, as Arm's reference firmware does.
 fn cmd_swj_clock(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     let hz = le32(packet, 1);
@@ -630,7 +631,7 @@ fn cmd_swj_clock(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
         response.push(DAP_ERROR).ok();
         return;
     }
-    ctx.session.swd_clock_hz = super::swd::clock_for(hz);
+    ctx.session.swd_clock_hz = swd_client::clock_for(hz);
     ctx.wire.adiv5.swd.set_clock(ctx.session.swd_clock_hz);
     response.push(DAP_OK).ok();
 }
@@ -650,7 +651,7 @@ fn cmd_swj_sequence(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>
 fn cmd_swd_configure(packet: &[u8], response: &mut DapResponse, ctx: &mut Ctx<'_>) {
     let cfg = packet[1];
     ctx.session.swd_config = cfg;
-    ctx.wire.adiv5.swd.configure(cfg);
+    super::configure_swd(&mut ctx.wire.adiv5.swd, cfg);
     response.push(DAP_OK).ok();
 }
 

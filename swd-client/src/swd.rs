@@ -1,16 +1,13 @@
-//! SWD driver implemented over the ESP32-S3 SPI peripheral, plus the shared
-//! SWD protocol types (`Ack`, `Request`) used across the DAP layer. It connects SPI2
-//! and nRESET to a port row's pads (`config::PORTS`) and, with `multiport`, moves them
-//! between rows.
+//! SWD driver implemented over the ESP32-S3 SPI peripheral, plus the SWD protocol types
+//! (`Ack`, `Request`). It connects SPI2 to the pads a `Pins` names and moves it between
+//! sets of them.
 
 // Wire protocol: ARM IHI0031 (ADIv5) §B4. The wiring, the SPI mode, the two-burst framing
 // with its ±1 turnarounds, and why the data phase follows only an OK ACK are in
 // docs/swd-driver.md; read it before changing any burst here.
 
 use esp_hal::Blocking;
-#[cfg(all(probe, multiport))]
-use esp_hal::gpio::OutputSignal;
-use esp_hal::gpio::{AnyPin, DriveMode, Flex, InputConfig, OutputConfig};
+use esp_hal::gpio::{AnyPin, DriveMode, Flex, InputConfig, OutputConfig, OutputSignal};
 use esp_hal::peripherals::SPI2;
 use esp_hal::spi::master::{Config, Spi};
 use esp_hal::spi::{BitOrder, Mode};
@@ -24,7 +21,7 @@ pub enum Ack {
     Fault = 0b100,
 }
 
-/// A single SWD request, decoded from the CMSIS-DAP transfer byte.
+/// A single SWD request: the APnDP, RnW and `A[3:2]` fields of its header.
 #[derive(Copy, Clone)]
 pub struct Request {
     pub apndp: bool, // true = AP, false = DP
@@ -118,10 +115,49 @@ const _: () = {
     }
 };
 
-const _: () = assert!(
-    clock_for(crate::config::SWD_DEFAULT_FREQ_HZ) == crate::config::SWD_DEFAULT_FREQ_HZ,
-    "SWD_DEFAULT_FREQ_HZ must be a speed SPI2 can make exactly"
-);
+/// The pads of one SWD port, as GPIO numbers: SWCLK, SWDIO and the pad that reads SWDIO
+/// back, which may be SWDIO's own. The driver takes them by number while it is connected
+/// to them, so only `Pins::new`, which is unsafe, makes one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Pins {
+    swclk: u8,
+    swdio: u8,
+    swdio_sense: u8,
+}
+
+impl Pins {
+    /// Names the pads of one SWD port. `swdio_sense` may equal `swdio`, so one pad both
+    /// drives and reads the line.
+    ///
+    /// # Safety
+    ///
+    /// Each pad must be a GPIO the ESP32-S3 has, not used for USB or the SPI flash, and
+    /// while a driver is connected to it (from `connect_port` or `connect_lines` until
+    /// `release_lines` frees it) nothing else may use it. The driver steals the pads
+    /// (`AnyPin::steal`) on the strength of this.
+    pub const unsafe fn new(swclk: u8, swdio: u8, swdio_sense: u8) -> Self {
+        Self {
+            swclk,
+            swdio,
+            swdio_sense,
+        }
+    }
+
+    /// Returns the SWCLK pad.
+    pub const fn swclk(&self) -> u8 {
+        self.swclk
+    }
+
+    /// Returns the SWDIO pad.
+    pub const fn swdio(&self) -> u8 {
+        self.swdio
+    }
+
+    /// Returns the pad that reads SWDIO back.
+    pub const fn swdio_sense(&self) -> u8 {
+        self.swdio_sense
+    }
+}
 
 /// Idle cycles, SWDIO driven low, clocked after every transfer.
 const TRAILING_IDLE_CYCLES: usize = 2;
@@ -131,17 +167,14 @@ pub struct SwdDriver {
     // Owns SPI2; only the byte-aligned `xfer` and clock changes go through it, and
     // `xfer_bits` programs the peripheral directly.
     spi: Spi<'static, Blocking>,
-    /// Open-drain nRESET, if the port on the wire has one, with its input on so its
-    /// level can be read (`nreset_pad`); without it the target can only be reset over
-    /// SWD. A `test-swd` build never resets.
-    #[cfg(probe)]
+    /// The nRESET pad the driver was lent (`swap_nreset`), if any; without one the target
+    /// can only be reset over SWD.
     nreset: Option<Flex<'static>>,
-    /// Turnaround period in clock cycles (1..=4), from `DAP_SWD_Configure`.
+    /// Turnaround period in clock cycles (1..=4).
     turnaround: usize,
-    /// Clock a dummy data phase after a WAIT or FAULT ACK (`DAP_SWD_Configure` bit 2).
+    /// Clock a dummy data phase after a WAIT or FAULT ACK.
     data_phase: bool,
     /// The SCK speed SPI2 is programmed for, in Hz.
-    #[cfg(probe)]
     clock_hz: u32,
 }
 
@@ -198,23 +231,20 @@ fn get_bits(buf: &[u8], start: usize, count: usize) -> u32 {
 }
 
 impl SwdDriver {
-    /// Builds the driver over SPI2 at `SWD_DEFAULT_FREQ_HZ`, on no pads and with no nRESET.
-    /// `connect_port` puts it on a port row.
-    pub fn new(spi2: SPI2<'static>) -> Self {
-        let clock_hz = crate::config::SWD_DEFAULT_FREQ_HZ;
+    /// Builds the driver over SPI2 at `clock_for(clock_hz)`, a speed SPI2 makes exactly, on
+    /// no pads and with no nRESET. `connect_port` puts it on a port's pads.
+    pub fn new(spi2: SPI2<'static>, clock_hz: u32) -> Self {
+        let clock_hz = clock_for(clock_hz);
         let spi = Spi::new(spi2, spi_config(clock_hz)).unwrap();
         Self {
             spi,
-            #[cfg(probe)]
             nreset: None,
             turnaround: 1,
             data_phase: false,
-            #[cfg(probe)]
             clock_hz,
         }
     }
 
-    #[cfg(probe)]
     /// Runs the clock at `hz`, a speed `clock_for` returned. Reprograms SPI2 only when the
     /// speed changes, so applying a session's clock before every command is free.
     pub fn set_clock(&mut self, hz: u32) {
@@ -227,12 +257,11 @@ impl SwdDriver {
         }
     }
 
-    #[cfg(probe)]
-    /// Applies a `DAP_SWD_Configure` byte: `bits[1:0]` = turnaround period - 1, `bit[2]` =
-    /// always generate a data phase, even after WAIT or FAULT.
-    pub fn configure(&mut self, cfg: u8) {
-        self.turnaround = (cfg & 0x03) as usize + 1;
-        self.data_phase = (cfg & 0x04) != 0;
+    /// Sets the turnaround period to `turnaround` clock cycles (1 to 4; others are
+    /// clamped), and whether a WAIT or FAULT ACK is followed by a dummy data phase.
+    pub fn configure(&mut self, turnaround: u8, data_phase: bool) {
+        self.turnaround = turnaround.clamp(1, 4) as usize;
+        self.data_phase = data_phase;
     }
 
     // Sends `buf` on MOSI and overwrites it with MISO. Byte-granular, so only for
@@ -303,8 +332,7 @@ impl SwdDriver {
     }
 
     /// Sends the JTAG-to-SWD switch (ARM IHI0031 §B4.3.3): line reset, 0xE79E, line reset,
-    /// 8 idle clocks. For the poll task and `test-swd`; a host sends its own through
-    /// `DAP_SWJ_Sequence`.
+    /// 8 idle clocks.
     pub fn jtag_to_swd(&mut self) {
         let mut buf: [u8; 17] = [
             0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, // line reset (56 bits)
@@ -315,10 +343,9 @@ impl SwdDriver {
         self.xfer(&mut buf);
     }
 
-    #[cfg(probe)]
     /// Wakes a dormant SWD multidrop DP and selects the one whose TARGETID is `targetsel`
     /// (ARM IHI0031 §B4.3.4-5), leaving the wire ready for a DPIDR read. Sends the same bits
-    /// as probe-rs; only the poll task needs it.
+    /// as probe-rs.
     ///
     /// TARGETSEL goes out as a raw sequence with its ACK phase released: no DP drives that
     /// ACK, so a transfer would stop at it.
@@ -347,7 +374,6 @@ impl SwdDriver {
         self.xfer_bits(&mut buf[..nbytes], len);
     }
 
-    #[cfg(probe)]
     /// Drives `bit_count` bits of `data` (LSB-first per byte) on SWDIO, clocking exactly
     /// `bit_count` edges.
     pub fn drive_sequence(&mut self, data: &[u8], bit_count: usize) {
@@ -362,7 +388,6 @@ impl SwdDriver {
         self.xfer_bits(buf, bit_count);
     }
 
-    #[cfg(probe)]
     /// Captures `bit_count` bits from SWDIO into `out` (LSB-first per byte), clocking
     /// exactly `bit_count` edges with the line released. Bits past `bit_count` in the last
     /// byte aren't meaningful.
@@ -499,33 +524,25 @@ impl SwdDriver {
         Ok(Ack::Ok)
     }
 
-    /// Connects a driver on no pads (as `new` leaves it) to every line of `port`, except
-    /// nRESET with more than one interface (`Ports` owns it and lends it with
-    /// `swap_nreset`) and in a `test-swd` build (left high-Z from reset).
-    pub fn connect_port(&mut self, port: &crate::config::Port) {
-        connect_swclk(port.swclk);
-        connect_swdio(port.swdio, port.swdio_sense);
-        #[cfg(probe)]
-        if !crate::config::MULTI_INTERFACE {
-            self.connect_nreset(port);
-        }
+    /// Connects a driver on no pads (as `new` leaves it) to `pins`.
+    pub fn connect_port(&mut self, pins: &Pins) {
+        connect_swclk(pins.swclk);
+        connect_swdio(pins.swdio, pins.swdio_sense);
     }
 
-    #[cfg(all(probe, multiport))]
-    /// Gives the driver `nreset` as the routed port's reset line, returning the one it
-    /// had. The pads stay as they are, so a held reset stays held.
+    /// Gives the driver `nreset`, an open-drain pad with its input on, as the target's
+    /// reset line, returning the one it had. The pads stay as they are, so a held reset
+    /// stays held.
     pub fn swap_nreset(&mut self, nreset: Option<Flex<'static>>) -> Option<Flex<'static>> {
         core::mem::replace(&mut self.nreset, nreset)
     }
 
-    #[cfg(all(probe, multiport))]
     /// Releases every pad of `from` that `to` doesn't have in the same role, as the first
-    /// half of a port switch; a moving SWCLK stays driven low (`switch_swclk`). Releasing
-    /// all of them before connecting any lets a pad change role between rows.
+    /// half of a move; a moving SWCLK stays driven low (`switch_swclk`). Releasing all of
+    /// them before connecting any lets a pad change role between ports.
     ///
-    /// Call only with no transfer in flight (the DAP mutex held; `xfer_bits` blocks until
-    /// its burst is done).
-    pub fn release_lines(&mut self, from: &crate::config::Port, to: &crate::config::Port) {
+    /// Call only with no transfer in flight (`xfer_bits` blocks until its burst is done).
+    pub fn release_lines(&mut self, from: &Pins, to: &Pins) {
         let moves = Moves::new(from, to);
         if moves.clock {
             switch_swclk(from.swclk, OutputSignal::GPIO);
@@ -534,18 +551,11 @@ impl SwdDriver {
             release(from.swdio);
             release(from.swdio_sense);
         }
-        if moves.reset {
-            // Dropping the `Flex` doesn't touch the pad, so release it explicitly.
-            self.nreset = None;
-            if let Some(n) = from.nreset {
-                release(n);
-            }
-        }
     }
 
-    #[cfg(all(probe, multiport))]
-    /// Connects the pads of `to` that `release_lines` freed, completing a port switch.
-    pub fn connect_lines(&mut self, from: &crate::config::Port, to: &crate::config::Port) {
+    /// Connects the pads of `to` that `release_lines` freed, completing a move. A moving
+    /// SWCLK must already be a GPIO output driven low, as `release_lines` leaves the old one.
+    pub fn connect_lines(&mut self, from: &Pins, to: &Pins) {
         let moves = Moves::new(from, to);
         if moves.clock {
             switch_swclk(to.swclk, OutputSignal::FSPICLK);
@@ -553,47 +563,32 @@ impl SwdDriver {
         if moves.data {
             connect_swdio(to.swdio, to.swdio_sense);
         }
-        if moves.reset {
-            self.connect_nreset(to);
-        }
     }
 
-    #[cfg(probe)]
-    /// Takes `port`'s nRESET pad, if it has one, open-drain and released.
-    fn connect_nreset(&mut self, port: &crate::config::Port) {
-        self.nreset = port.nreset.map(nreset_pad);
-    }
-
-    #[cfg(probe)]
-    /// Returns whether the port on the wire has an nRESET line.
+    /// Returns whether the driver holds an nRESET pad.
     pub fn has_nreset(&self) -> bool {
         self.nreset.is_some()
     }
 
-    #[cfg(probe)]
-    /// Returns whether nRESET reads high (released); true on a port without one.
+    /// Returns whether nRESET reads high (released); true without an nRESET pad.
     pub fn nreset_high(&self) -> bool {
         self.nreset.as_ref().is_none_or(|pad| pad.is_high())
     }
 
-    #[cfg(probe)]
-    /// Returns the `DAP_SWJ_Pins` levels of `port`, the row on the wire: nRESET (bit 7)
-    /// from its pad, SWDIO (bit 1) from the sense pad, and SWCLK (bit 0) as 0, its level
-    /// between bursts.
-    pub fn pins(&self, port: &crate::config::Port) -> u8 {
-        (self.nreset_high() as u8) << 7 | (pad_high(port.swdio_sense) as u8) << 1
+    /// Returns whether SWDIO reads high on `pins`, the pads the driver is connected to, from
+    /// their sense pad.
+    pub fn swdio_high(&self, pins: &Pins) -> bool {
+        pad_high(pins.swdio_sense)
     }
 
-    #[cfg(probe)]
-    /// Asserts nRESET (drives it low). Does nothing on a port without one.
+    /// Asserts nRESET (drives it low). Does nothing without an nRESET pad.
     pub fn reset_assert(&mut self) {
         if let Some(nreset) = &mut self.nreset {
             nreset.set_low();
         }
     }
 
-    #[cfg(probe)]
-    /// Releases nRESET. Does nothing on a port without one.
+    /// Releases nRESET. Does nothing without an nRESET pad.
     pub fn reset_deassert(&mut self) {
         if let Some(nreset) = &mut self.nreset {
             nreset.set_high();
@@ -601,23 +596,18 @@ impl SwdDriver {
     }
 }
 
-/// Which line groups change between two port rows. SWDIO and its sense pad move
-/// together, since either may be the other's pad. nRESET never moves with more than one
-/// interface, where each port keeps its own (see `swap_nreset`).
-#[cfg(all(probe, multiport))]
+/// Which line groups change between two sets of pads. SWDIO and its sense pad move
+/// together, since either may be the other's pad.
 struct Moves {
     clock: bool,
     data: bool,
-    reset: bool,
 }
 
-#[cfg(all(probe, multiport))]
 impl Moves {
-    fn new(from: &crate::config::Port, to: &crate::config::Port) -> Self {
+    fn new(from: &Pins, to: &Pins) -> Self {
         Self {
             clock: from.swclk != to.swclk,
             data: from.swdio != to.swdio || from.swdio_sense != to.swdio_sense,
-            reset: !crate::config::MULTI_INTERFACE && from.nreset != to.nreset,
         }
     }
 }
@@ -625,34 +615,13 @@ impl Moves {
 /// Returns pad `n` to a plain GPIO with output and input off (high-Z). Needs `Flex::new`,
 /// which detaches any peripheral output: while attached, the peripheral controls output
 /// enable, so clearing it alone wouldn't free the pad.
-#[cfg(all(probe, multiport))]
 fn release(n: u8) {
     // SAFETY: as in `connect_swclk`.
     let _ = Flex::new(unsafe { AnyPin::steal(n) });
 }
 
-/// Makes nRESET pad `n` open-drain and released, with its input on so `nreset_high` can
-/// read it.
-///
-/// Never push-pull: the target's own pull-up raises the line, and driving it high
-/// back-powers or shorts the target (see docs/hardware.md#nreset). The internal pull-up
-/// stays off, since the line belongs to the board.
-#[cfg(probe)]
-pub fn nreset_pad(n: u8) -> Flex<'static> {
-    // SAFETY: only a `PORTS` row's nRESET pad is passed, and the table's compile checks
-    // give it to that row's role alone (one port only with more than one interface, where
-    // `Ports` keeps one `Flex` per port), so nothing else holds it.
-    let mut pad = Flex::new(unsafe { AnyPin::steal(n) });
-    pad.apply_output_config(&OutputConfig::default().with_drive_mode(DriveMode::OpenDrain));
-    pad.set_high();
-    pad.set_output_enable(true);
-    pad.set_input_enable(true);
-    pad
-}
-
 /// Returns whether pad `n`'s input reads high, leaving its configuration alone (taking it
 /// as a `Flex` would reset it). False if its input isn't enabled.
-#[cfg(probe)]
 fn pad_high(n: u8) -> bool {
     let gpio = esp_hal::peripherals::GPIO::regs();
     let bits = if n < 32 {
@@ -666,14 +635,13 @@ fn pad_high(n: u8) -> bool {
 /// Moves SWCLK pad `n`, a GPIO-matrix output, between SPI2's clock (`FSPICLK`) and its own
 /// GPIO_OUT bit held low (`GPIO`) by rewriting only its output select, so the pad is
 /// driven low throughout. Not `Flex::new`: it floats the pad, which a board that pulls
-/// SWCLK up sees as an edge (see docs/multiport.md#wiring). Call only for a pad
-/// `connect_swclk` or `Ports::new` already made an output.
-#[cfg(all(probe, multiport))]
+/// SWCLK up sees as an edge (see docs/multiport.md#wiring). Call only for a pad that is
+/// already a GPIO output.
 fn switch_swclk(n: u8, signal: OutputSignal) {
     let gpio = esp_hal::peripherals::GPIO::regs();
     let bit = 1 << (n % 32);
     // SAFETY: write-1-to-set/clear registers touching only pad `n`'s bit, and its own
-    // output select; `n` is a `PORTS` SWCLK pad, which nothing else uses.
+    // output select; `n` is a `Pins` SWCLK pad, which nothing else uses (`Pins::new`).
     unsafe {
         if n < 32 {
             gpio.out_w1tc().write(|w| w.bits(bit));
@@ -694,10 +662,8 @@ fn switch_swclk(n: u8, signal: OutputSignal) {
 /// Every connection here forces the GPIO matrix, the path the burst framing was measured
 /// on (see docs/swd-driver.md#wiring-and-pads).
 fn connect_swclk(n: u8) {
-    // SAFETY: only pads of `PORTS` rows are ever connected or released (the driver
-    // starts on none), and the table's compile checks (`pins.rs`) give each of those
-    // GPIOs one role and keep them off every other pin the probe uses, so nothing else
-    // holds it.
+    // SAFETY: only `Pins` pads are ever connected or released (the driver starts on
+    // none), and `Pins::new`'s contract leaves them to the driver while it is connected.
     let mut pad = Flex::new(unsafe { AnyPin::steal(n) });
     pad.apply_output_config(&OutputConfig::default());
     pad.set_low();

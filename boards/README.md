@@ -44,7 +44,7 @@ Changing the spec, or `BOARDSPEC_BOARD`, rebuilds the firmware.
 
 ## Facts
 
-[`lib/board.schema.yaml`](../lib/board.schema.yaml) declares the facts the firmware reads
+[`swd-probe/board.schema.yaml`](../swd-probe/board.schema.yaml) declares the facts the firmware reads
 and which ones depend on which. A part is present when its group is, and then every fact
 of the group but the optional ones is required.
 
@@ -88,7 +88,7 @@ no optional part: a board adds nRESET, the LED and the rest itself.
 
 The build checks the spec, and a spec that doesn't fit fails it, naming the fact: against
 the schema, then for gaps in the port table and pins not written `GPIOn`, then in
-[`lib/src/pins.rs`](../lib/src/pins.rs) for pins the chip doesn't have, pins on USB or the
+[`swd-probe/src/pins.rs`](../swd-probe/src/pins.rs) for pins the chip doesn't have, pins on USB or the
 flash, and a pin in two uses ([hardware.md](../docs/hardware.md#pin-checks)). A spec the
 schema allows but misspells an optional fact in (`port.0.nrest`) still builds, without it.
 

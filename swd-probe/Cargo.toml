@@ -1,7 +1,8 @@
-# The probe library: SWD over SPI, DP access, CMSIS-DAP and USB.
+# The probe firmware: board spec, CMSIS-DAP, USB, ports, the current monitor and the
+# flashable binary.
 [package]
-name         = "esp32-swd"
-description  = "ESP32-S3 CMSIS-DAP v2 SWD debug probe firmware (core library)"
+name         = "swd-probe"
+description  = "ESP32-S3 CMSIS-DAP v2 SWD debug probe firmware"
 version.workspace      = true
 edition.workspace      = true
 rust-version.workspace = true
@@ -22,13 +23,23 @@ test-pins = []
 test-swd = ["dep:esp-println"]
 
 [dependencies]
+swd-client            = { path = "../swd-client" }
+ina2xx-driver         = { path = "../ina2xx-driver" }
 esp-hal               = { version = "~1.0", features = ["esp32s3", "unstable"] }
+esp-rtos              = { version = "0.2.0", features = ["embassy", "esp32s3"] }
+esp-bootloader-esp-idf = { version = "0.4.0", features = ["esp32s3"] }
 
 embassy-executor = { version = "0.9.1" }
 embassy-time     = { version = "0.5" }
-embassy-sync     = { version = "0.6" }
+embassy-sync     = { version = "0.7" }
 embassy-futures  = { version = "0.1" }
 embassy-usb      = { version = "0.6" }
+embassy-embedded-hal = { version = "0.5", default-features = false }
+
+# The current monitor's display
+embedded-graphics = { version = "0.8" }
+embedded-hal      = { version = "1.0" }
+ssd1306           = { version = "0.10.0", features = ["async"] }
 
 # WS2812 LEDs via RMT, for a board whose spec has them
 esp-hal-smartled = { version = "0.17" }

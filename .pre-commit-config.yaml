@@ -10,7 +10,7 @@ repos:
         entry: cargo fmt --all --check
         language: system
         types: [rust]
-        pass_filenames: false   # checks the whole workspace: lib, bin and current-monitor
+        pass_filenames: false   # checks the whole workspace: ina2xx-driver, swd-client and swd-probe
       - id: cargo-fmt-rp2040-blinky
         name: cargo fmt (testbins/rp2040-blinky)
         entry: cargo fmt --check --manifest-path testbins/rp2040-blinky/Cargo.toml

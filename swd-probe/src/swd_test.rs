@@ -4,7 +4,7 @@
 use embassy_time::{Duration, Timer};
 use esp_println::println;
 
-use crate::dap::swd::{Ack, Request, SwdDriver};
+use swd_client::{Ack, Request, SwdDriver};
 
 // DP register indexes, `A[3:2]`.
 const DP_DPIDR: u8 = 0;

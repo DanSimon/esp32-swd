@@ -7,8 +7,10 @@ use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::mutex::Mutex;
 use embassy_time::{Duration, Timer};
 
+use swd_client::adiv5;
+
 use crate::config::INTERFACES;
-use crate::dap::{PortSession, Probe, Target, adiv5};
+use crate::dap::{PortSession, Probe, Target};
 use crate::led::{ProbeState, set_state};
 
 /// TARGETSEL values the poll tries, in order, when no DP answers a line reset, since a

@@ -2,9 +2,9 @@
 //! table's pins, with each interface's route), a `PortSession` per USB interface, and
 //! `Probe`, which holds both and runs each command against them.
 
-use super::adiv5::Adiv5;
+use swd_client::{Adiv5, SwdDriver};
+
 use super::commands;
-use super::swd::SwdDriver;
 use crate::config::INTERFACES;
 
 /// What the poll task last found on a session's port.
@@ -49,7 +49,7 @@ pub struct PortSession {
     pub idle_cycles: u8,
     /// The last `DAP_SWD_Configure` byte, applied to the driver before every command.
     pub swd_config: u8,
-    /// The SWD clock from the last `DAP_SWJ_Clock` (as `swd::clock_for` resolved it),
+    /// The SWD clock from the last `DAP_SWJ_Clock` (as `swd_client::clock_for` resolved it),
     /// applied to the driver before every command.
     pub swd_clock_hz: u32,
     pub target: Target,
@@ -76,10 +76,16 @@ impl PortSession {
         self.wait_retry_count = DEFAULT_WAIT_RETRIES;
         self.idle_cycles = 0;
         self.swd_config = DEFAULT_SWD_CONFIG;
-        swd.configure(DEFAULT_SWD_CONFIG);
+        configure_swd(swd, DEFAULT_SWD_CONFIG);
         self.swd_clock_hz = crate::config::SWD_DEFAULT_FREQ_HZ;
         swd.set_clock(self.swd_clock_hz);
     }
+}
+
+/// Applies a `DAP_SWD_Configure` byte to `swd`: `bits[1:0]` = turnaround period - 1,
+/// `bit[2]` = always generate a data phase, even after WAIT or FAULT.
+pub fn configure_swd(swd: &mut SwdDriver, cfg: u8) {
+    swd.configure((cfg & 0x03) + 1, cfg & 0x04 != 0);
 }
 
 /// The whole probe: the wire, every session, and the serial `DAP_Info` reports.
@@ -117,7 +123,7 @@ impl Probe {
         if crate::config::MULTI_INTERFACE {
             crate::port::route(wire, wire.ports.route(i));
         }
-        wire.adiv5.swd.configure(session.swd_config);
+        configure_swd(&mut wire.adiv5.swd, session.swd_config);
         wire.adiv5.swd.set_clock(session.swd_clock_hz);
         (session, wire)
     }

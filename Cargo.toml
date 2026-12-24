@@ -1,8 +1,7 @@
-# The firmware's Cargo workspace: the probe library, the flashable binary and the current
-# monitor.
+# The firmware's Cargo workspace: the probe firmware, its SWD driver and its INA2xx driver.
 [workspace]
-members         = ["lib", "bin", "current-monitor"]
-default-members = ["bin"]
+members         = ["ina2xx-driver", "swd-client", "swd-probe"]
+default-members = ["swd-probe"]
 resolver        = "2"
 
 # Shared package metadata, inherited by each crate via `field.workspace = true`.

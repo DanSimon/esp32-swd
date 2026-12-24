@@ -113,20 +113,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "current-monitor"
-version = "0.4.0"
-dependencies = [
- "embassy-embedded-hal",
- "embassy-sync 0.7.2",
- "embassy-time",
- "embedded-graphics",
- "embedded-hal 1.0.0",
- "esp-hal",
- "heapless 0.8.0",
- "ssd1306",
-]
-
-[[package]]
 name = "darling"
 version = "0.20.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -838,39 +824,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "esp32-swd"
-version = "0.4.0"
-dependencies = [
- "boardspec",
- "critical-section",
- "embassy-executor",
- "embassy-futures",
- "embassy-sync 0.6.2",
- "embassy-time",
- "embassy-usb",
- "esp-hal",
- "esp-hal-smartled",
- "esp-println",
- "heapless 0.8.0",
- "smart-leds",
- "static_cell",
-]
-
-[[package]]
-name = "esp32-swd-bin"
-version = "0.4.0"
-dependencies = [
- "current-monitor",
- "embassy-executor",
- "embassy-futures",
- "embassy-time",
- "esp-bootloader-esp-idf",
- "esp-hal",
- "esp-rtos",
- "esp32-swd",
-]
-
-[[package]]
 name = "esp32c2"
 version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1063,6 +1016,13 @@ name = "ident_case"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9e0384b61958566e926dc50660321d12159025e767c18e043daf26b70104c39"
+
+[[package]]
+name = "ina2xx-driver"
+version = "0.4.0"
+dependencies = [
+ "embedded-hal 1.0.0",
+]
 
 [[package]]
 name = "indexmap"
@@ -1540,6 +1500,40 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.117",
+]
+
+[[package]]
+name = "swd-client"
+version = "0.4.0"
+dependencies = [
+ "esp-hal",
+]
+
+[[package]]
+name = "swd-probe"
+version = "0.4.0"
+dependencies = [
+ "boardspec",
+ "critical-section",
+ "embassy-embedded-hal",
+ "embassy-executor",
+ "embassy-futures",
+ "embassy-sync 0.7.2",
+ "embassy-time",
+ "embassy-usb",
+ "embedded-graphics",
+ "embedded-hal 1.0.0",
+ "esp-bootloader-esp-idf",
+ "esp-hal",
+ "esp-hal-smartled",
+ "esp-println",
+ "esp-rtos",
+ "heapless 0.8.0",
+ "ina2xx-driver",
+ "smart-leds",
+ "ssd1306",
+ "static_cell",
+ "swd-client",
 ]
 
 [[package]]

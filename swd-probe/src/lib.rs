@@ -1,12 +1,14 @@
-//! Core probe library: the SWD/ADIv5/CMSIS-DAP stack and USB device. `run()` is its
-//! entry point; a watchdog reboots a hung probe into update mode, and `on_panic()`
-//! a crashed one.
+//! The probe firmware's library: the CMSIS-DAP stack and USB device, on the board of its
+//! spec, and the current monitor. `run()` is the probe's entry point and
+//! `current_monitor::run()` the monitor's; the binary runs both. A watchdog reboots a hung
+//! probe into update mode, and `on_panic()` a crashed one.
 #![no_std]
 
 // `cfg(probe)` (set by build.rs) is a normal probe build: neither bring-up test.
 pub(crate) mod bootloader;
 pub mod config;
-#[cfg(any(probe, all(feature = "test-swd", not(feature = "test-pins"))))]
+pub mod current_monitor;
+#[cfg(probe)]
 pub(crate) mod dap;
 pub mod led;
 pub mod monitor;
@@ -35,7 +37,7 @@ use esp_hal::usb_serial_jtag::UsbSerialJtag;
 /// `run` also takes, by number, the GPIOs the board's spec gives it: the `PORTS` table's
 /// pads, `PIN_NEOPIXEL`, `PIN_PORT_LEDS` and `PIN_PORT_BUTTON` (`HAS_PORT_BUTTON`). The
 /// build checks keep those off one another and off `CURRENT_MONITOR`'s I²C pins (the
-/// binary's); a binary that drives a GPIO of its own must stay off them too.
+/// current monitor's); a binary that drives a GPIO of its own must stay off them too.
 pub struct Peripherals {
     pub rmt: peripherals::RMT<'static>,
     pub usb0: peripherals::USB0<'static>,
@@ -76,8 +78,8 @@ pub async fn run(p: Peripherals) -> ! {
     }
     #[cfg(all(feature = "test-swd", not(feature = "test-pins")))]
     {
-        let mut swd = dap::swd::SwdDriver::new(p.spi2);
-        swd.connect_port(&config::PORTS[0]);
+        let mut swd = swd_client::SwdDriver::new(p.spi2, config::SWD_DEFAULT_FREQ_HZ);
+        swd.connect_port(&config::PORTS[0].pins);
         let test = swd_test::swd_test_task(swd);
         #[cfg(spec_led)]
         let test = async { join(led::led_task(p.rmt), test).await.1 };
@@ -95,7 +97,7 @@ pub async fn run(p: Peripherals) -> ! {
         // Armed before USB init takes the PHY off USB-Serial-JTAG: after that, a hang
         // would leave no USB device to flash through.
         let wdt = bootloader::arm_watchdog(p.timg1);
-        let swd = dap::swd::SwdDriver::new(p.spi2);
+        let swd = swd_client::SwdDriver::new(p.spi2, config::SWD_DEFAULT_FREQ_HZ);
         let serial = usb::serial();
         let probe = PROBE.init(Mutex::new(Probe::new(swd, serial)));
 

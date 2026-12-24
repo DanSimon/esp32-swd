@@ -4,7 +4,8 @@
 
 # The builds that must be warning-free, one per line: a board spec from boards/
 # (`BOARDSPEC_BOARD=`) and other `NAME=value` build environment variables, then `cargo`
-# flags for the `bin` crate. Every board in boards/ has at least one (`check_boards_covered`).
+# flags for the `swd-probe` crate. Every board in boards/ has at least one
+# (`check_boards_covered`).
 # shellcheck disable=SC2034 # used by the scripts that source this file
 COMBOS=(
     "BOARDSPEC_BOARD=generic"

@@ -1,5 +1,6 @@
 //! Register-level driver for the INA219/226/228 I²C current-sense chips:
 //! configuration and reads of bus voltage, shunt voltage, current, and power.
+#![no_std]
 
 use embedded_hal::i2c::I2c;
 

@@ -23,7 +23,7 @@ for spec in "$dir"/*.yaml; do
     if [[ -z $expect ]]; then
         echo "$spec has no '# expect:' line"
         failed+=("$board")
-    elif out=$(BOARDSPEC_BOARD=$board cargo check --locked -p esp32-swd-bin \
+    elif out=$(BOARDSPEC_BOARD=$board cargo check --locked -p swd-probe \
         --config "env.BOARDSPEC_DIR.value=\"$dir\"" --config env.BOARDSPEC_DIR.relative=false \
         2>&1); then
         echo "$board built; it should fail with: $expect"

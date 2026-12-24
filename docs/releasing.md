@@ -18,7 +18,7 @@ While the version is `0.x`:
 - A **minor** bump (`0.3.0` → `0.4.0`) may break any of: the vendor-command wire format
   ([vendor-commands.md](vendor-commands.md)), the `swdprobe` library API and CLI, the
   feature names, or the board specs in `boards/` and the facts they're read by
-  (`lib/board.schema.yaml`).
+  (`swd-probe/board.schema.yaml`).
 - A **patch** bump (`0.3.0` → `0.3.1`) breaks none of them.
 
 The version only moves in a release, so a build from `master` between releases reports
@@ -93,7 +93,7 @@ to a pull-up fails the nRESET tests.
 ```bash
 BOARDSPEC_BOARD=<spec> [ESP32_SWD_INTERFACES=<n>] cargo build --release
 uv run swdprobe --serial <probe> bootloader      # prints the port
-espflash flash --chip esp32s3 --port <port> target/xtensa-esp32s3-none-elf/release/esp32-swd-bin
+espflash flash --chip esp32s3 --port <port> target/xtensa-esp32s3-none-elf/release/swd-probe
 uv run swdprobe list                             # every probe's MODE is `probe`
 (cd hwtests && uv run pytest)
 ```

@@ -115,7 +115,7 @@ cargo build --release
 tap RESET), so it starts in the ROM's download mode, then:
 
 ```bash
-espflash flash --chip esp32s3 target/xtensa-esp32s3-none-elf/release/esp32-swd-bin
+espflash flash --chip esp32s3 target/xtensa-esp32s3-none-elf/release/swd-probe
 ```
 
 espflash resets the board when it finishes, and it re-enumerates as the probe
@@ -129,7 +129,7 @@ needs [libusb](https://libusb.info/): see [tools/README.md](tools/README.md#setu
 ```console
 $ uv run swdprobe bootloader
 Probe is in bootloader mode on /dev/ttyACM0.
-$ espflash flash --chip esp32s3 --port /dev/ttyACM0 target/xtensa-esp32s3-none-elf/release/esp32-swd-bin
+$ espflash flash --chip esp32s3 --port /dev/ttyACM0 target/xtensa-esp32s3-none-elf/release/swd-probe
 ```
 
 The probe comes back by itself once flashing finishes. `espflash reset --chip esp32s3
