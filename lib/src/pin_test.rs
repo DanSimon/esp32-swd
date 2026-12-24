@@ -29,8 +29,8 @@ fn output(n: u8) -> Output<'static> {
 /// Blinks SWDIO, then SWCLK, then nRESET (if port 0 has one), forever.
 pub async fn pin_blink_task() -> ! {
     let port = &PORTS[0];
-    let mut swdio = output(port.swdio);
-    let mut swclk = output(port.swclk);
+    let mut swdio = output(port.pins.swdio());
+    let mut swclk = output(port.pins.swclk());
     let mut nreset = port.nreset.map(output);
 
     loop {

@@ -1,22 +1,20 @@
 //! Target ports: `Ports` puts SPI2 on one `config::PORTS` row at a time and keeps each
-//! interface's route, each port's enable pin and polling flag; `select` moves an
-//! interface to another port and `route` puts an interface's port on the wire.
+//! interface's route, each port's enable pin, nRESET pad and polling flag; `select` moves
+//! an interface to another port and `route` puts an interface's port on the wire.
 
 #[cfg(multiport)]
 use embassy_sync::{blocking_mutex::raw::NoopRawMutex, mutex::Mutex};
 #[cfg(multiport)]
 use embassy_time::{Duration, Timer};
 use esp_hal::delay::Delay;
-#[cfg(multiport)]
-use esp_hal::gpio::Flex;
-use esp_hal::gpio::{AnyPin, Level, Output, OutputConfig};
+use esp_hal::gpio::{AnyPin, DriveMode, Flex, Level, Output, OutputConfig};
 #[cfg(multiport)]
 use esp_hal::gpio::{Input, InputConfig, Pull};
+use swd_client::SwdDriver;
 
 #[cfg(multiport)]
-use crate::config::{HAS_PORT_BUTTON, MULTI_INTERFACE, PIN_PORT_BUTTON};
+use crate::config::{HAS_PORT_BUTTON, PIN_PORT_BUTTON};
 use crate::config::{INTERFACES, PORT_COUNT, PORTS};
-use crate::dap::swd::SwdDriver;
 #[cfg(multiport)]
 use crate::dap::{PortSession, Probe, Wire};
 
@@ -34,16 +32,38 @@ const BUTTON_POLL_MS: u64 = 10;
 /// Whether every port is polled from boot (else none is).
 const POLLED_AT_BOOT: bool = cfg!(feature = "poll");
 
-/// The enable pins, each interface's port, which port is on the wire and which ports are
-/// polled. With more than one interface it also keeps every port's nRESET, so a reset a
-/// host holds stays held while another port has the wire. Polling flags outlast host
-/// sessions and port switches.
+/// Whether rows `a` and `b` have the same nRESET pad, or both have none.
+const fn same_nreset(a: usize, b: usize) -> bool {
+    match (PORTS[a].nreset, PORTS[b].nreset) {
+        (Some(x), Some(y)) => x == y,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// Each port's slot in `Ports::nresets`: the first row with the same nRESET pad, since a
+/// pad several rows share (allowed with one interface) is made once.
+const NRESET_SLOT: [usize; PORT_COUNT] = {
+    let mut slots = [0; PORT_COUNT];
+    let mut i = 0;
+    while i < PORT_COUNT {
+        let mut first = 0;
+        while !same_nreset(first, i) {
+            first += 1;
+        }
+        slots[i] = first;
+        i += 1;
+    }
+    slots
+};
+
+/// The enable pins and nRESET pads, each interface's port, which port is on the wire and
+/// which ports are polled. A reset a host holds stays held while another port has the
+/// wire. Polling flags outlast host sessions and port switches.
 pub struct Ports {
     enables: [Option<Output<'static>>; PORT_COUNT],
-    /// Each port's nRESET while it's off the wire, with more than one interface; the port
-    /// on the wire has lent its own to the driver. All `None` with one interface, whose
-    /// driver moves nRESET with the other lines.
-    #[cfg(multiport)]
+    /// Every nRESET pad off the wire, in its `NRESET_SLOT`; the port on the wire has lent
+    /// its own to the driver.
     nresets: [Option<Flex<'static>>; PORT_COUNT],
     /// Interface *i*'s port. No two interfaces share a port.
     routes: [usize; INTERFACES],
@@ -54,10 +74,10 @@ pub struct Ports {
 }
 
 impl Ports {
-    /// Takes the enable pins and connects `swd`, which starts on no pads, to port 0.
-    /// Routes interface *i* to port *i* and enables those ports' boards, before any line
-    /// goes on (the order `select` uses). Every other port's SWCLK is held low, as moving
-    /// the wire away leaves it.
+    /// Takes the enable pins and nRESET pads and connects `swd`, which starts on no pads and
+    /// with no nRESET, to port 0, lending it port 0's nRESET. Routes interface *i* to port
+    /// *i* and enables those ports' boards, before any line goes on (the order `select`
+    /// uses). Every other port's SWCLK is held low, as moving the wire away leaves it.
     pub fn new(swd: &mut SwdDriver) -> Self {
         let enables = core::array::from_fn(|i| {
             PORTS[i].enable.map(|n| {
@@ -69,9 +89,8 @@ impl Ports {
         });
         let mut ports = Self {
             enables,
-            #[cfg(multiport)]
             nresets: core::array::from_fn(|i| match PORTS[i].nreset {
-                Some(n) if MULTI_INTERFACE => Some(crate::dap::swd::nreset_pad(n)),
+                Some(n) if NRESET_SLOT[i] == i => Some(nreset_pad(n)),
                 _ => None,
             }),
             routes: core::array::from_fn(|i| i),
@@ -79,18 +98,15 @@ impl Ports {
             polled: if POLLED_AT_BOOT { ALL_PORTS } else { 0 },
         };
         for row in &PORTS[1..] {
-            if row.swclk != PORTS[0].swclk {
-                hold_low(row.swclk);
+            if row.pins.swclk() != PORTS[0].pins.swclk() {
+                hold_low(row.pins.swclk());
             }
         }
         for i in 0..INTERFACES {
             ports.enable(i, true);
         }
-        swd.connect_port(&PORTS[0]);
-        #[cfg(multiport)]
-        if MULTI_INTERFACE {
-            swd.swap_nreset(ports.nresets[0].take());
-        }
+        swd.connect_port(&PORTS[0].pins);
+        swd.swap_nreset(ports.nresets[NRESET_SLOT[0]].take());
         ports
     }
 
@@ -147,22 +163,23 @@ pub enum Refused {
 }
 
 /// Moves SPI2 from the selected port's pads onto `to`'s, holding the old SWCLK low.
-/// `between` runs once every line that moves is off and before any is on again. With more
-/// than one interface, the old port takes back the nRESET it lent the driver and `to`
-/// lends its own; with one, nRESET moves with the other lines.
+/// `between` runs once every line that moves is off and before any is on again. If the
+/// two ports' nRESET differ, the old port takes back the pad it lent the driver, as it
+/// stands, and `to` lends its own.
 #[cfg(multiport)]
 fn move_wire(wire: &mut Wire, to: usize, between: impl FnOnce(&mut Ports, usize)) {
     let from = wire.ports.selected;
     let swd = &mut wire.adiv5.swd;
-    if MULTI_INTERFACE {
-        wire.ports.nresets[from] = swd.swap_nreset(None);
+    let swap = NRESET_SLOT[from] != NRESET_SLOT[to];
+    if swap {
+        wire.ports.nresets[NRESET_SLOT[from]] = swd.swap_nreset(None);
     }
     // Leaves the old SWCLK driven low; a shared one stays on SPI2.
-    swd.release_lines(&PORTS[from], &PORTS[to]);
+    swd.release_lines(&PORTS[from].pins, &PORTS[to].pins);
     between(&mut wire.ports, from);
-    swd.connect_lines(&PORTS[from], &PORTS[to]);
-    if MULTI_INTERFACE {
-        swd.swap_nreset(wire.ports.nresets[to].take());
+    swd.connect_lines(&PORTS[from].pins, &PORTS[to].pins);
+    if swap {
+        swd.swap_nreset(wire.ports.nresets[NRESET_SLOT[to]].take());
     }
     wire.ports.selected = to;
 }
@@ -221,13 +238,30 @@ pub fn route(wire: &mut Wire, port: usize) {
     }
 }
 
+/// Makes nRESET pad `n` open-drain and released, with its input on so the driver's
+/// `nreset_high` can read it.
+///
+/// Never push-pull: the target's own pull-up raises the line, and driving it high
+/// back-powers or shorts the target (see docs/hardware.md#nreset). The internal pull-up
+/// stays off, since the line belongs to the board.
+fn nreset_pad(n: u8) -> Flex<'static> {
+    // SAFETY: only a `PORTS` row's nRESET pad is passed, once per pad (`NRESET_SLOT`), and
+    // the table's compile checks give it that role alone, so nothing else holds it.
+    let mut pad = Flex::new(unsafe { AnyPin::steal(n) });
+    pad.apply_output_config(&OutputConfig::default().with_drive_mode(DriveMode::OpenDrain));
+    pad.set_high();
+    pad.set_output_enable(true);
+    pad.set_input_enable(true);
+    pad
+}
+
 /// Drives SWCLK pad `n` low as a plain GPIO, so its board sees no clock edges. Only for
 /// the pads not on SPI2 at boot; a port switch keeps the others low itself.
 fn hold_low(n: u8) {
     // SAFETY: `n` is a `PORTS` SWCLK pad not connected to SPI2, and the table's compile
     // checks keep it off every other pin the probe uses. Dropping the `Flex` leaves the
     // pad as set.
-    let mut clk = esp_hal::gpio::Flex::new(unsafe { AnyPin::steal(n) });
+    let mut clk = Flex::new(unsafe { AnyPin::steal(n) });
     clk.set_low();
     clk.set_output_enable(true);
 }

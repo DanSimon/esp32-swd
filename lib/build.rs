@@ -145,10 +145,18 @@ impl Board {
         writeln!(w, "/// The port table, from the spec's `port.N` rows.").unwrap();
         writeln!(w, "#[rustfmt::skip]").unwrap();
         writeln!(w, "pub const PORTS: [Port; {}] = [", self.ports.len()).unwrap();
+        writeln!(
+            w,
+            "    // SAFETY (`Pins::new`): the checks in pins.rs keep every pad a GPIO the \
+             chip has, off USB,\n    // flash and every other pin the firmware uses, and \
+             the port code touches a row's SWD\n    // pads only while the driver is off them."
+        )
+        .unwrap();
         for p in &self.ports {
             writeln!(
                 w,
-                "    Port {{ swclk: {}, swdio: {}, swdio_sense: {}, nreset: {}, enable: {} }},",
+                "    Port {{ pins: unsafe {{ swd_client::Pins::new({}, {}, {}) }}, nreset: {}, \
+                 enable: {} }},",
                 p.swclk,
                 p.swdio,
                 p.swdio_sense,

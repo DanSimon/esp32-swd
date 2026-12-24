@@ -6,7 +6,7 @@
 // `cfg(probe)` (set by build.rs) is a normal probe build: neither bring-up test.
 pub(crate) mod bootloader;
 pub mod config;
-#[cfg(any(probe, all(feature = "test-swd", not(feature = "test-pins"))))]
+#[cfg(probe)]
 pub(crate) mod dap;
 pub mod led;
 pub mod monitor;
@@ -76,8 +76,8 @@ pub async fn run(p: Peripherals) -> ! {
     }
     #[cfg(all(feature = "test-swd", not(feature = "test-pins")))]
     {
-        let mut swd = dap::swd::SwdDriver::new(p.spi2);
-        swd.connect_port(&config::PORTS[0]);
+        let mut swd = swd_client::SwdDriver::new(p.spi2, config::SWD_DEFAULT_FREQ_HZ);
+        swd.connect_port(&config::PORTS[0].pins);
         let test = swd_test::swd_test_task(swd);
         #[cfg(spec_led)]
         let test = async { join(led::led_task(p.rmt), test).await.1 };
@@ -95,7 +95,7 @@ pub async fn run(p: Peripherals) -> ! {
         // Armed before USB init takes the PHY off USB-Serial-JTAG: after that, a hang
         // would leave no USB device to flash through.
         let wdt = bootloader::arm_watchdog(p.timg1);
-        let swd = dap::swd::SwdDriver::new(p.spi2);
+        let swd = swd_client::SwdDriver::new(p.spi2, config::SWD_DEFAULT_FREQ_HZ);
         let serial = usb::serial();
         let probe = PROBE.init(Mutex::new(Probe::new(swd, serial)));
 

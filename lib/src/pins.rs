@@ -40,9 +40,9 @@ enum Role {
 /// Returns field `f` of `port` as `(role, pin)`, the five fields in order.
 const fn field(port: &Port, f: usize) -> (Role, Option<u8>) {
     match f {
-        0 => (Role::Swclk, Some(port.swclk)),
-        1 => (Role::Swdio, Some(port.swdio)),
-        2 => (Role::Sense, Some(port.swdio_sense)),
+        0 => (Role::Swclk, Some(port.pins.swclk())),
+        1 => (Role::Swdio, Some(port.pins.swdio())),
+        2 => (Role::Sense, Some(port.pins.swdio_sense())),
         3 => (Role::Nreset, port.nreset),
         _ => (Role::Enable, port.enable),
     }

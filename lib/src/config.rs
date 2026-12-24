@@ -4,11 +4,9 @@
 /// The SWD pins of one target port, a row of `PORTS` (the spec's `port.N`). Putting a
 /// port on the wire moves SPI2 onto its row.
 pub struct Port {
-    pub swclk: u8,
-    /// Driven open-drain through the 100 Ω series resistor.
-    pub swdio: u8,
-    /// Reads SWDIO back. May equal `swdio`, so one pad both drives and reads the line.
-    pub swdio_sense: u8,
+    /// SWCLK, SWDIO (driven open-drain through the 100 Ω series resistor) and the pad that
+    /// reads SWDIO back, which the SWD driver takes while the port is on the wire.
+    pub pins: swd_client::Pins,
     /// Open-drain reset line, if the board brings one out. Without it the port can
     /// only be reset over SWD.
     pub nreset: Option<u8>,
@@ -100,3 +98,8 @@ pub const PIN_USB_DP: u8 = 20;
 /// (see docs/swd-driver.md#clock-speed); the build checks. A target with a weak SWDIO
 /// pull-up may need slower (see docs/hardware.md#swdio-and-the-pull-up).
 pub const SWD_DEFAULT_FREQ_HZ: u32 = 2_000_000;
+
+const _: () = assert!(
+    swd_client::clock_for(SWD_DEFAULT_FREQ_HZ) == SWD_DEFAULT_FREQ_HZ,
+    "SWD_DEFAULT_FREQ_HZ must be a speed SPI2 can make exactly"
+);

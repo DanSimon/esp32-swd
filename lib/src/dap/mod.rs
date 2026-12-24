@@ -1,14 +1,7 @@
-//! DAP layer root: the SWD driver, the ADIv5 DP layer and CMSIS-DAP commands above
-//! it, and the probe state they run against (`probe.rs`). A `test-swd` build uses only
-//! the SWD driver.
+//! DAP layer root: the CMSIS-DAP commands (on `swd_client`'s driver and DP layer) and the
+//! probe state they run against (`probe.rs`).
 
-#[cfg(probe)]
-pub mod adiv5;
-#[cfg(probe)]
 pub mod commands;
-#[cfg(probe)]
 mod probe;
-pub mod swd;
 
-#[cfg(probe)]
 pub use probe::*;

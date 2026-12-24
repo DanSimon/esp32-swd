@@ -1,0 +1,15 @@
+# The SWD wire driver over the ESP32-S3's SPI2, and ADIv5 DP access on top of it.
+[package]
+name         = "swd-client"
+description  = "SWD wire driver over the ESP32-S3's SPI2, with ADIv5 DP access"
+version.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+repository.workspace   = true
+keywords.workspace     = true
+categories.workspace   = true
+publish      = false
+
+[dependencies]
+esp-hal = { version = "~1.0", features = ["esp32s3", "unstable"] }

@@ -855,6 +855,7 @@ dependencies = [
  "heapless 0.8.0",
  "smart-leds",
  "static_cell",
+ "swd-client",
 ]
 
 [[package]]
@@ -1548,6 +1549,13 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.117",
+]
+
+[[package]]
+name = "swd-client"
+version = "0.4.0"
+dependencies = [
+ "esp-hal",
 ]
 
 [[package]]
