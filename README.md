@@ -54,7 +54,8 @@ board.
 ### 2. Build and flash
 
 There are no prebuilt images: releases are tagged source, listed in
-[CHANGELOG.md](CHANGELOG.md). Install Espressif's Rust toolchain once (about 1.7 GB; needs [rustup](https://rustup.rs)):
+[CHANGELOG.md](CHANGELOG.md). Install Espressif's Rust toolchain once (about 1.7 GB; needs
+[rustup](https://rustup.rs)):
 
 ```bash
 cargo install espup --locked
@@ -70,9 +71,10 @@ cargo build --release
 espflash flash --chip esp32s3 target/xtensa-esp32s3-none-elf/release/swd-probe
 ```
 
-The board comes back as the probe, `1209:0001`. `BOARDSPEC_BOARD` builds for another
-board, such as `BOARDSPEC_BOARD=example-board cargo build --release`.
-[docs/building.md](docs/building.md) has the details.
+The board comes back as the probe, `1209:0001`, a shared test ID (see
+[USB identity](#usb-identity)). `BOARDSPEC_BOARD` builds for another board, such as
+`BOARDSPEC_BOARD=example-board cargo build --release`; [docs/building.md](docs/building.md)
+has the details.
 
 ### 3. Debug
 
