@@ -103,8 +103,9 @@ drops its rig from the run and fails the bootloader test on the others. A probe 
 serves the multiport rigs runs them one after the other, reflashed in between, and ends
 on the `multiprobe` build: with fewer interfaces than ports, a tool that takes port *n* to
 be interface *n* reaches the wrong board (see [multiport.md](multiport.md#selectors)).
-Every rig must pass. Then set the firmware version in the README's "What's verified" to the new
-one, along with any change in what each rig covers.
+Every rig must pass. Then set the firmware version in
+[targets.md](targets.md#whats-verified) to the new one, along with any change in what each
+rig covers.
 
 ### 5. Pull request
 

@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="340" viewBox="0 0 960 340" role="img" aria-labelledby="title desc">
+  <title id="title">esp32-swd overview</title>
+  <desc id="desc">A host computer running probe-rs and swdprobe talks CMSIS-DAP v2 over USB to an ESP32-S3 probe, which clocks SWD through its SPI peripheral to one or more Cortex-M target boards.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#64748b"/>
+    </marker>
+    <linearGradient id="probe" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eef4ff"/>
+      <stop offset="1" stop-color="#e0eaff"/>
+    </linearGradient>
+  </defs>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1e293b; }
+    .title { font-size: 17px; font-weight: 600; }
+    .label { font-size: 13px; fill: #475569; }
+    .small { font-size: 12px; fill: #64748b; }
+    .pill { font-size: 13px; font-weight: 500; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+    .wire { stroke: #64748b; stroke-width: 2; fill: none; }
+  </style>
+
+  <rect x="1" y="1" width="958" height="338" rx="16" fill="#f8fafc" stroke="#e2e8f0" stroke-width="2"/>
+
+  <!-- Host -->
+  <rect x="30" y="80" width="210" height="180" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="135" y="110" text-anchor="middle" class="title">Host computer</text>
+  <rect x="50" y="128" width="170" height="34" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+  <text x="135" y="150" text-anchor="middle" class="mono">probe-rs</text>
+  <rect x="50" y="172" width="170" height="34" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+  <text x="135" y="194" text-anchor="middle" class="mono">swdprobe</text>
+  <text x="135" y="238" text-anchor="middle" class="small">debug, flash, script</text>
+
+  <!-- USB link -->
+  <line x1="244" y1="170" x2="352" y2="170" class="wire" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <text x="298" y="158" text-anchor="middle" class="pill">USB</text>
+  <text x="298" y="192" text-anchor="middle" class="small">CMSIS-DAP v2</text>
+  <text x="298" y="208" text-anchor="middle" class="small">1–4 interfaces</text>
+
+  <!-- Probe -->
+  <rect x="356" y="50" width="280" height="240" rx="14" fill="url(#probe)" stroke="#3b6fd8" stroke-width="2"/>
+  <text x="496" y="82" text-anchor="middle" class="title">ESP32-S3 probe</text>
+  <rect x="376" y="100" width="240" height="40" rx="8" fill="#ffffff" stroke="#9db7ef"/>
+  <text x="496" y="125" text-anchor="middle" class="pill">CMSIS-DAP command handling</text>
+  <rect x="376" y="150" width="240" height="40" rx="8" fill="#ffffff" stroke="#9db7ef"/>
+  <text x="496" y="175" text-anchor="middle" class="pill">SWD through SPI2</text>
+  <rect x="376" y="200" width="115" height="34" rx="8" fill="#ffffff" stroke="#9db7ef"/>
+  <circle cx="393" cy="217" r="5" fill="#22c55e"/>
+  <text x="442" y="222" text-anchor="middle" class="label">Status LED</text>
+  <rect x="501" y="200" width="115" height="34" rx="8" fill="#ffffff" stroke="#9db7ef"/>
+  <text x="558" y="222" text-anchor="middle" class="label">Current monitor</text>
+  <text x="496" y="266" text-anchor="middle" class="small">any ESP32-S3 board with native USB</text>
+
+  <!-- SWD fan-out -->
+  <text x="660" y="158" text-anchor="middle" class="pill">SWD</text>
+  <path d="M636,170 L680,170 C703,170 703,92 726,92" class="wire" marker-end="url(#arrow)"/>
+  <path d="M636,170 L726,170" class="wire" marker-end="url(#arrow)"/>
+  <path d="M680,170 C703,170 703,248 726,248" class="wire" marker-end="url(#arrow)"/>
+
+  <!-- Targets -->
+  <rect x="730" y="66" width="200" height="52" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="748" y="89" class="pill">Target board</text>
+  <text x="748" y="107" class="small">nRF52 / nRF54L</text>
+  <rect x="730" y="144" width="200" height="52" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="748" y="167" class="pill">Target board</text>
+  <text x="748" y="185" class="small">RP2040 (multidrop)</text>
+  <rect x="730" y="222" width="200" height="52" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="748" y="245" class="pill">Target board</text>
+  <text x="748" y="263" class="small">STM32, other Cortex-M</text>
+  <text x="830" y="302" text-anchor="middle" class="small">one target, or several on one probe</text>
+</svg>
