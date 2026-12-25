@@ -116,7 +116,10 @@ import subprocess
 from swdprobe import find_probe
 
 with find_probe().use_port(2) as selector:
-    subprocess.run(["probe-rs", "download", "--probe", selector, "--chip", chip, elf], check=True)
+    subprocess.run(
+        ["probe-rs", "download", "--probe", selector, "--chip", "nRF52840_xxAA", "firmware.elf"],
+        check=True,
+    )
 ```
 
 [tools/README.md](tools/README.md) documents the library and the CLI.
